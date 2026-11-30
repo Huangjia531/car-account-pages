@@ -1411,28 +1411,8 @@ function applyOneTimeDataPatches() {
         }
         appData.appliedPatches[moveFlag] = true;
     }
-    // 2026-11-24 用户确认：合伙人分成 = 租金收益 × 50%，不算取送费/其他费用。
-    // 一次性迁移所有月份、主账+副账全部车辆的存量 partnerShare。
-    const partnerFlag = 'patch_20261124_partner_half_rental';
-    if(!appData.appliedPatches[partnerFlag]) {
-        const fix = md => {
-            if(!md || !md.vehicles) return;
-            Object.keys(md.vehicles).forEach(plate => {
-                const v = md.vehicles[plate];
-                if(v && v.summary) v.summary.partnerShare = calcPartnerShareFromRental(v.summary.rentalIncome);
-            });
-            if(md.summary) {
-                let totalPartner = 0;
-                Object.keys(md.vehicles).forEach(p => {
-                    totalPartner += (md.vehicles[p].summary && md.vehicles[p].summary.partnerShare) || 0;
-                });
-                md.summary.partnerTotal = Math.round(totalPartner * 100) / 100;
-            }
-        };
-        Object.keys(appData.months).forEach(k => fix(appData.months[k]));
-        if(appData.shadow && appData.shadow.months) Object.keys(appData.shadow.months).forEach(k => fix(appData.shadow.months[k]));
-        appData.appliedPatches[partnerFlag] = true;
-    }
+    // 合伙人分成不再做存量迁移：用户已保存的数据一律不自动改写。
+    // 小数只在显示与利润计算时去掉，存储值保持原样。
     // 一次性清理（2026-11-23）：已取消订单的违约金正负冲正行，旧版只抓了正数，净额其实为 0
     const refundFlag = 'patch_20261123_cancel_refund_fee';
     if(!appData.appliedPatches[refundFlag]) {
@@ -1698,10 +1678,15 @@ function getMonthData() {
     return appData.months[key];
 }
 
-// 合伙人分成统一口径（2026-11-24 用户确认）：分成 = 租金收益 × 50%
+// 合伙人分成统一口径：分成 = 租金收益 × 50%，直接去掉小数位（只保留整数）
 // 与取送费、其他费用、合计收益无关；主账/副账所有车辆同一规则。
 function calcPartnerShareFromRental(rentalIncome) {
-    return Math.round((parseFloat(rentalIncome) || 0) * 50) / 100;
+    return Math.trunc((parseFloat(rentalIncome) || 0) * 0.5);
+}
+
+// 已保存的合伙人收益可能有小数：只在使用时去掉小数位，绝不回写存储
+function partnerShareInt(value) {
+    return Math.trunc(parseFloat(value) || 0);
 }
 
 // 同步某月所有车辆的合伙人分成（保留空车 0）
@@ -1837,7 +1822,7 @@ function buildPartnerRows(shadowMd) {
     const list = ensurePartnerVehicleList(shadowMd);
     return list.map(plate => {
         const v = shadowMd && shadowMd.vehicles ? shadowMd.vehicles[plate] : null;
-        const amount = parseFloat(v && v.summary && v.summary.partnerShare) || 0;
+        const amount = partnerShareInt(v && v.summary && v.summary.partnerShare);
         return { plate, amount };
     });
 }
@@ -2708,7 +2693,8 @@ function renderDashboard(container) {
     const pfOth = { ctrip: s.ctripOther||0, didi: s.didiOther||0, hello: s.helloOther||0, wukong: s.wukongOther||0 };
     const grossOf = k => Math.round((pfInc[k] + pfOth[k]) * 100) / 100;
     const totalOther = Math.round((pfOth.ctrip + pfOth.didi + pfOth.hello + pfOth.wukong) * 100) / 100;
-    const grandTotal = Math.round((grossOf('ctrip') + grossOf('didi') + grossOf('hello') + grossOf('wukong')) * 100) / 100;
+    // 总收入 = 四个平台收入 + 其他费用 + 取送收入（与「月度汇总数据编辑」里几项相加一致）
+    const grandTotal = Math.round((grossOf('ctrip') + grossOf('didi') + grossOf('hello') + grossOf('wukong') + (parseFloat(s.pickupIncome) || 0)) * 100) / 100;
 
     // 副账套差额口径：取送费/租金等收入项差额直接扣减合伙人分成，累计到 adj.total（用于总收入卡片）。
     // 主账「合伙人收益分配」表与「各车辆收益汇总-分成」列直接显示副账原始 partnerShare，不显示累计差额。
@@ -2893,7 +2879,7 @@ function renderDashboard(container) {
                                         <td class="text-center text-sky-600">${fmt(v.hello)}</td>
                                         <td class="text-center text-gray-700">${fmt(v.pickupFee)}</td>
                                         <td class="text-center font-semibold text-gray-800">${fmt(v.totalIncome)}</td>
-                                        <td class="text-center text-red-500">${fmt((shadowMd && shadowMd.vehicles[v.plate] && shadowMd.vehicles[v.plate].summary && shadowMd.vehicles[v.plate].summary.partnerShare) || 0)}</td>
+                                        <td class="text-center text-red-500">${fmt(partnerShareInt(shadowMd && shadowMd.vehicles[v.plate] && shadowMd.vehicles[v.plate].summary && shadowMd.vehicles[v.plate].summary.partnerShare))}</td>
                                     </tr>
                                 `).join('') : '<tr><td colspan="8" class="px-3 py-4 text-center text-gray-400">暂无数据，请选择车辆录入订单</td></tr>'}
                             </tbody>
@@ -2975,7 +2961,7 @@ function renderDashboard(container) {
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">悟空收入</label><input type="number" class="table-input w-full" value="${s.wukongIncome}" onchange="updateSummary('wukongIncome',this.value)"></div>
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">车损电费扣款</label><input type="number" class="table-input w-full" value="${s.damageDeduction}" onchange="updateSummary('damageDeduction',this.value)"></div>
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">车贷支出（还款明细合计）</label><input type="number" class="table-input w-full bg-gray-50" value="${vehicleLoanTotal()}" readonly title="自动取「车辆还款明细表」还款金额合计，在还款明细页修改后自动同步"></div>
-                    <div><label class="block text-xs font-medium text-gray-500 mb-1">合伙人总计</label><input type="number" class="table-input w-full" value="${s.partnerTotal}" onchange="updateSummary('partnerTotal',this.value)"></div>
+                    <div><label class="block text-xs font-medium text-gray-500 mb-1">合伙人总计</label><input type="number" class="table-input w-full" value="${partnerShareInt(s.partnerTotal)}" onchange="updateSummary('partnerTotal',this.value)"></div>
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">其他支出</label><input type="number" class="table-input w-full" value="${s.manualExpense}" onchange="updateSummary('manualExpense',this.value)" placeholder="未填记0"></div>
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">利润（自动）</label><input type="number" class="table-input w-full bg-gray-50" value="${displayProfit}" readonly></div>
                     <div class="col-span-2"><label class="block text-xs font-medium text-gray-500 mb-1">备注</label><input class="table-input w-full" value="${s.remark}" onchange="updateSummary('remark',this.value)"></div>
@@ -3431,7 +3417,7 @@ function renderShadowDashboard(container) {
                                 const shadowIncome = sv.totalIncome || 0;
                                 const adj2 = (shadowMd.adjustments && shadowMd.adjustments.vehicles && shadowMd.adjustments.vehicles[plate]) || {};
                                 const increase = adj2.increase || 0;
-                                const shadowPartner = sv.partnerShare || 0;
+                                const shadowPartner = partnerShareInt(sv.partnerShare);
                                 const realPickup = rv.pickupFee || 0;
                                 const shadowPickup = sv.pickupFee || 0;
                                 const pickupDiff = Math.round((shadowPickup - realPickup) * 100) / 100;
@@ -3452,8 +3438,8 @@ function renderShadowDashboard(container) {
                             }).join('');
                             const totalIncrease = (shadowMd.adjustments && shadowMd.adjustments.total) || 0;
                             let totalShadowPartner = 0;
-                            Object.keys(shadowMd.vehicles).forEach(p => { totalShadowPartner += ((shadowMd.vehicles[p].summary || {}).partnerShare || 0); });
-                            const totalPartnerAfter = Math.round(totalShadowPartner * 100) / 100;
+                            Object.keys(shadowMd.vehicles).forEach(p => { totalShadowPartner += partnerShareInt((shadowMd.vehicles[p].summary || {}).partnerShare); });
+                            const totalPartnerAfter = totalShadowPartner;
                             const totalPickupDiff = Math.round((shadowPickupTotal - realPickupTotal) * 100) / 100;
                             return rows + `
                                 <tr class="border-t-2 border-gray-200 summary-row bg-gray-50">
@@ -3567,7 +3553,7 @@ function renderShadowVehicle(container, plate) {
                         <div><label class="block text-base font-black text-black mb-1">合计收益</label><input type="number" class="table-input w-full text-lg font-bold text-red-600" value="${vd.summary.totalIncome}" onchange="updateShadowVehicleSummary('${plate}','totalIncome',this.value)"></div>
                         <div>
                             <label class="block text-base font-black text-black mb-1">合伙人分成</label>
-                            <input type="number" class="table-input w-full text-lg font-bold text-red-600" value="${vd.summary.partnerShare}" onchange="updateShadowVehicleSummary('${plate}', 'partnerShare', this.value)" title="合伙人分成 = 租金收益 × 50%，改租金收益会自动同步">
+                            <input type="number" class="table-input w-full text-lg font-bold text-red-600" value="${partnerShareInt(vd.summary.partnerShare)}" onchange="updateShadowVehicleSummary('${plate}', 'partnerShare', this.value)" title="合伙人分成 = 租金收益 × 50% 去掉小数，改租金收益会自动同步">
                             <div class="text-[10px] text-gray-400 mt-1 no-screenshot">租金收益 ${fmt(vd.summary.rentalIncome || 0)} × 50% = 分成（不计取送费/其他费用）</div>
                         </div>
                         `;
@@ -3696,7 +3682,7 @@ function renderVehicleDetail(container, plate) {
                     <div><label class="block text-base font-black text-black mb-1">取送费</label><input type="number" class="table-input w-full text-lg font-bold text-red-600" value="${vd.summary.pickupFee}" onchange="updateVehicleSummary('${plate}','pickupFee',this.value)"></div>
                     <div><label class="block text-base font-black text-black mb-1">租金收益</label><input type="number" class="table-input w-full text-lg font-bold text-red-600" value="${vd.summary.rentalIncome}" onchange="updateVehicleSummary('${plate}','rentalIncome',this.value)"></div>
                     <div><label class="block text-base font-black text-black mb-1">合计收益</label><input type="number" class="table-input w-full text-lg font-bold text-red-600" value="${vd.summary.totalIncome}" onchange="updateVehicleSummary('${plate}','totalIncome',this.value)"></div>
-                    <div><label class="block text-base font-black text-black mb-1">合伙人分成</label><input type="number" class="table-input w-full text-lg font-bold text-red-600" value="${vd.summary.partnerShare}" onchange="updateVehicleSummary('${plate}','partnerShare',this.value)" title="合伙人分成 = 租金收益 × 50%，改租金收益会自动同步"><div class="text-[10px] text-gray-400 mt-1 no-screenshot">租金收益 × 50%（不计取送费/其他费用）</div></div>
+                    <div><label class="block text-base font-black text-black mb-1">合伙人分成</label><input type="number" class="table-input w-full text-lg font-bold text-red-600" value="${partnerShareInt(vd.summary.partnerShare)}" onchange="updateVehicleSummary('${plate}','partnerShare',this.value)" title="合伙人分成 = 租金收益 × 50% 去掉小数，改租金收益会自动同步"><div class="text-[10px] text-gray-400 mt-1 no-screenshot">租金收益 × 50%（不计取送费/其他费用）</div></div>
                 </div>
             </div>
     `;
