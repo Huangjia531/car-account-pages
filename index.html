@@ -1731,7 +1731,7 @@ function autoGeneratePartnerShareForNewMonth(key) {
         // 同时重算本月利润
         const sm = md.summary;
         const totalOther = (sm.ctripOther||0) + (sm.didiOther||0) + (sm.helloOther||0) + (sm.wukongOther||0);
-        const grandTotal = (sm.totalIncome||0) + totalOther - calcOrderCostOtherExpenses(md);
+        const grandTotal = (sm.totalIncome||0) + totalOther + calcOrderCostOtherExpenses(md);
         sm.profit = Math.round((grandTotal - sm.partnerTotal - sm.loanExpense - (sm.manualExpense || 0)) * 100) / 100;
     }
 }
@@ -1913,7 +1913,7 @@ function recalcShadowMonthTotals(md) {
     sm.pickupIncome = Math.round(tPickup * 100) / 100;
     sm.partnerTotal = Math.round(tPartner * 100) / 100;
     const totalOther = (sm.ctripOther || 0) + (sm.didiOther || 0) + (sm.helloOther || 0) + (sm.wukongOther || 0);
-    const grandTotal = (sm.totalIncome || 0) + totalOther - calcOrderCostOtherExpenses(md);
+    const grandTotal = (sm.totalIncome || 0) + totalOther + calcOrderCostOtherExpenses(md);
     sm.profit = Math.round((grandTotal - sm.partnerTotal - sm.loanExpense - (sm.manualExpense || 0)) * 100) / 100;
 }
 
@@ -2679,17 +2679,17 @@ function renderDashboard(container) {
     const s = md.summary;
     const month = document.getElementById('monthSelect').value;
 
-    // 其他费用计入收入：每个平台收入 = 实收 + 取送费 + 其他费用 − 该平台订单明细成本扣款
+    // 其他费用计入收入：每个平台收入 = 实收 + 取送费 + 其他费用 + 该平台订单明细其他费用（罚金/违约金等）
     const pfInc = { ctrip: s.ctripIncome||0, didi: s.didiIncome||0, hello: s.helloIncome||0, wukong: s.wukongIncome||0 };
     const pfOth = { ctrip: s.ctripOther||0, didi: s.didiOther||0, hello: s.helloOther||0, wukong: s.wukongOther||0 };
-    // 订单明细抓到的成本扣款（罚金/违约金扣款等）：直接扣在对应平台收入上，其他费用卡片同步展示
-    const costByPf = calcOrderCostDeductByPlatform(md);
-    const orderCostDeduct = calcOrderCostOtherExpenses(md);
-    const grossOf = k => Math.round((pfInc[k] + pfOth[k] - (costByPf[k] || 0)) * 100) / 100;
+    // 订单明细抓到的罚金/违约金等其他费用行：直接加到对应平台收入上，其他费用卡片同步展示
+    const orderCostByPf = calcOrderCostDeductByPlatform(md);
+    const orderCostOther = calcOrderCostOtherExpenses(md);
+    const grossOf = k => Math.round((pfInc[k] + pfOth[k] + (orderCostByPf[k] || 0)) * 100) / 100;
     const totalOther = Math.round((pfOth.ctrip + pfOth.didi + pfOth.hello + pfOth.wukong) * 100) / 100;
-    const otherCardTotal = Math.round((totalOther + orderCostDeduct) * 100) / 100;
-    // 总收入 = 四个平台收入之和（成本扣款已扣入对应平台收入，不重复扣；取送费已含在各平台收入中，不重复加）
-    const grandTotal = Math.round((grossOf('ctrip') + grossOf('didi') + grossOf('hello') + grossOf('wukong') - (costByPf.unknown || 0)) * 100) / 100;
+    const otherCardTotal = Math.round((totalOther + orderCostOther) * 100) / 100;
+    // 总收入 = 四个平台收入之和（取送费已含在各平台收入中，不重复加）
+    const grandTotal = Math.round((grossOf('ctrip') + grossOf('didi') + grossOf('hello') + grossOf('wukong') + (orderCostByPf.unknown || 0)) * 100) / 100;
 
     // 副账套差额口径：取送费/租金等收入项差额直接扣减合伙人分成，累计到 adj.total（用于总收入卡片）。
     // 主账「合伙人收益分配」表与「各车辆收益汇总-分成」列直接显示副账原始 partnerShare，不显示累计差额。
@@ -2762,7 +2762,7 @@ function renderDashboard(container) {
                         <div class="w-7 h-7 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center"><i class="fas fa-plus-circle text-xs"></i></div>
                     </div>
                     <div class="text-lg font-bold text-amber-600">${fmt(otherCardTotal)}</div>
-                    <div class="text-[10px] text-gray-400 mt-1">${orderCostDeduct > 0 ? '已扣入对应平台收入' : '已计入各平台收入'}</div>
+                    <div class="text-[10px] text-gray-400 mt-1">已计入各平台收入</div>
                 </div>
                 <div class="card summary-card rounded-xl p-4">
                     <div class="flex items-center justify-between mb-2">
@@ -2771,7 +2771,7 @@ function renderDashboard(container) {
                     </div>
                     <div class="text-lg font-bold text-green-600">${fmt(grossOf('ctrip'))}</div>
                     ${pfOth.ctrip > 0 ? `<div class="text-[10px] text-amber-500 mt-1">含其他 ${fmt(pfOth.ctrip)}</div>` : ''}
-                    ${(costByPf.ctrip || 0) > 0 ? `<div class="text-[10px] text-red-500 mt-1">已扣订单明细扣款 ${fmt(costByPf.ctrip)}</div>` : ''}
+                    ${(orderCostByPf.ctrip || 0) > 0 ? `<div class="text-[10px] text-amber-500 mt-1">含订单明细其他费用 ${fmt(orderCostByPf.ctrip)}</div>` : ''}
                 </div>
                 <div class="card summary-card rounded-xl p-4">
                     <div class="flex items-center justify-between mb-2">
@@ -2780,7 +2780,7 @@ function renderDashboard(container) {
                     </div>
                     <div class="text-lg font-bold text-orange-600">${fmt(grossOf('didi'))}</div>
                     ${pfOth.didi > 0 ? `<div class="text-[10px] text-amber-500 mt-1">含其他 ${fmt(pfOth.didi)}</div>` : ''}
-                    ${(costByPf.didi || 0) > 0 ? `<div class="text-[10px] text-red-500 mt-1">已扣订单明细扣款 ${fmt(costByPf.didi)}</div>` : ''}
+                    ${(orderCostByPf.didi || 0) > 0 ? `<div class="text-[10px] text-amber-500 mt-1">含订单明细其他费用 ${fmt(orderCostByPf.didi)}</div>` : ''}
                 </div>
                 <div class="card summary-card rounded-xl p-4">
                     <div class="flex items-center justify-between mb-2">
@@ -2789,7 +2789,7 @@ function renderDashboard(container) {
                     </div>
                     <div class="text-lg font-bold text-sky-600">${fmt(grossOf('hello'))}</div>
                     ${pfOth.hello > 0 ? `<div class="text-[10px] text-amber-500 mt-1">含其他 ${fmt(pfOth.hello)}</div>` : ''}
-                    ${(costByPf.hello || 0) > 0 ? `<div class="text-[10px] text-red-500 mt-1">已扣订单明细扣款 ${fmt(costByPf.hello)}</div>` : ''}
+                    ${(orderCostByPf.hello || 0) > 0 ? `<div class="text-[10px] text-amber-500 mt-1">含订单明细其他费用 ${fmt(orderCostByPf.hello)}</div>` : ''}
                 </div>
                 <div class="card summary-card rounded-xl p-4">
                     <div class="flex items-center justify-between mb-2">
@@ -2798,7 +2798,7 @@ function renderDashboard(container) {
                     </div>
                     <div class="text-lg font-bold text-purple-600">${fmt(grossOf('wukong'))}</div>
                     ${pfOth.wukong > 0 ? `<div class="text-[10px] text-amber-500 mt-1">含其他 ${fmt(pfOth.wukong)}</div>` : ''}
-                    ${(costByPf.wukong || 0) > 0 ? `<div class="text-[10px] text-red-500 mt-1">已扣订单明细扣款 ${fmt(costByPf.wukong)}</div>` : ''}
+                    ${(orderCostByPf.wukong || 0) > 0 ? `<div class="text-[10px] text-amber-500 mt-1">含订单明细其他费用 ${fmt(orderCostByPf.wukong)}</div>` : ''}
                 </div>
                 <div class="card rounded-xl p-4 ${displayProfit >= 0 ? 'bg-gradient-to-br from-green-50 to-emerald-50 border-green-100' : 'bg-gradient-to-br from-red-50 to-rose-50 border-red-100'}">
                     <div class="flex items-center justify-between mb-2">
@@ -2959,7 +2959,7 @@ function renderDashboard(container) {
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">滴滴收入</label><input type="number" class="table-input w-full" value="${s.didiIncome}" onchange="updateSummary('didiIncome',this.value)"></div>
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">哈啰收入</label><input type="number" class="table-input w-full" value="${s.helloIncome}" onchange="updateSummary('helloIncome',this.value)"></div>
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">悟空收入</label><input type="number" class="table-input w-full" value="${s.wukongIncome}" onchange="updateSummary('wukongIncome',this.value)"></div>
-                    <div><label class="block text-xs font-medium text-gray-500 mb-1">车损电费扣款</label><input type="number" class="table-input w-full bg-gray-50" value="${fmt(orderCostDeduct)}" readonly title="自动取「其他费用」中订单明细成本扣款合计，已扣入对应平台收入，每月自动排扣，无需手动填写"></div>
+                    <div><label class="block text-xs font-medium text-gray-500 mb-1">车损电费扣款</label><input type="number" class="table-input w-full bg-gray-50" value="${fmt(orderCostOther)}" readonly title="自动取「其他费用」中订单明细罚金等金额，已计入对应平台收入，每月自动同步，无需手动填写"></div>
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">车贷支出（还款明细合计）</label><input type="number" class="table-input w-full bg-gray-50" value="${vehicleLoanTotal()}" readonly title="自动取「车辆还款明细表」还款金额合计，在还款明细页修改后自动同步"></div>
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">合伙人总计</label><input type="number" class="table-input w-full" value="${partnerShareInt(s.partnerTotal)}" onchange="updateSummary('partnerTotal',this.value)"></div>
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">其他支出</label><input type="number" class="table-input w-full" value="${s.manualExpense}" onchange="updateSummary('manualExpense',this.value)" placeholder="未填记0"></div>
@@ -3259,16 +3259,16 @@ function syncShadowAdjustmentsFromDiff() {
     adj.total = Math.round(total * 100) / 100;
 }
 
-// 副账套平台收入口径（与主账套一致：实收+取送费+其他费用−订单明细成本扣款）
+// 副账套平台收入口径（与主账套一致：实收+取送费+其他费用+订单明细其他费用）
 function shadowPlatKgross(sm, monthData) {
     sm = sm || {};
     const pfInc = { ctrip: sm.ctripIncome || 0, didi: sm.didiIncome || 0, hello: sm.helloIncome || 0, wukong: sm.wukongIncome || 0 };
     const pfOth = { ctrip: sm.ctripOther || 0, didi: sm.didiOther || 0, hello: sm.helloOther || 0, wukong: sm.wukongOther || 0 };
-    const costByPf = calcOrderCostDeductByPlatform(monthData || {});
-    const grossOf = k => Math.round((pfInc[k] + pfOth[k] - (costByPf[k] || 0)) * 100) / 100;
+    const orderCostByPf = calcOrderCostDeductByPlatform(monthData || {});
+    const grossOf = k => Math.round((pfInc[k] + pfOth[k] + (orderCostByPf[k] || 0)) * 100) / 100;
     const totalOther = Math.round((pfOth.ctrip + pfOth.didi + pfOth.hello + pfOth.wukong) * 100) / 100;
-    // 总收入口径与 recalcShadowMonthTotals / 数据总览保持一致：sm.totalIncome + 其他费用 − 订单明细成本扣款
-    const grandTotal = Math.round(((sm.totalIncome || 0) + totalOther - calcOrderCostOtherExpenses(monthData || {})) * 100) / 100;
+    // 总收入口径与 recalcShadowMonthTotals / 数据总览保持一致：sm.totalIncome + 其他费用 + 订单明细其他费用
+    const grandTotal = Math.round(((sm.totalIncome || 0) + totalOther + calcOrderCostOtherExpenses(monthData || {})) * 100) / 100;
     return { pfInc, pfOth, grossOf, totalOther, grandTotal };
 }
 
@@ -3852,8 +3852,8 @@ function renderPlatformSync(container) {
         }
     ];
 
-    // Count imported orders per platform from current month data（订单明细成本扣款直接扣在该平台收入上）
-    const costByPf = calcOrderCostDeductByPlatform(md);
+    // Count imported orders per platform from current month data（订单明细其他费用直接加在该平台收入上）
+    const orderCostByPf = calcOrderCostDeductByPlatform(md);
     const platformStats = {};
     platforms.forEach(pf => {
         let count = 0, total = 0;
@@ -3868,7 +3868,7 @@ function renderPlatformSync(container) {
                 });
             }
         });
-        platformStats[pf.key] = { count, total: Math.round((total - (costByPf[pf.key] || 0)) * 100) / 100 };
+        platformStats[pf.key] = { count, total: Math.round((total + (orderCostByPf[pf.key] || 0)) * 100) / 100 };
     });
 
     let html = `
@@ -3911,7 +3911,7 @@ function renderPlatformSync(container) {
                         ${stats.count} 条订单 · ¥${fmt(stats.total)}
                     </div>
                 </div>
-                ${(costByPf[pf.key] || 0) > 0 ? `<div class="px-5 py-1.5 text-[11px] text-red-600 bg-red-50 border-b border-red-100">已扣订单明细成本扣款 ¥${fmt(costByPf[pf.key])}</div>` : ''}
+                ${(orderCostByPf[pf.key] || 0) > 0 ? `<div class="px-5 py-1.5 text-[11px] text-amber-700 bg-amber-50 border-b border-amber-100">含订单明细其他费用 +¥${fmt(orderCostByPf[pf.key])}</div>` : ''}
                 <div class="p-5 space-y-4">
                     <!-- Quick Links -->
                     <div class="${pf.lightColor} rounded-lg p-3 space-y-2">
@@ -6361,7 +6361,7 @@ function autoRecalculateAll() {
     // 其他费用变化后，按「总收入 + 其他费用合计 − 订单明细成本扣款」重算月利润
     const sm = md.summary;
     const totalOther = (sm.ctripOther||0) + (sm.didiOther||0) + (sm.helloOther||0) + (sm.wukongOther||0);
-    const grandTotal = (sm.totalIncome||0) + totalOther - calcOrderCostOtherExpenses(md);
+    const grandTotal = (sm.totalIncome||0) + totalOther + calcOrderCostOtherExpenses(md);
     sm.profit = Math.round((grandTotal - (sm.partnerTotal||0) - (sm.loanExpense||0) - (sm.manualExpense || 0)) * 100) / 100;
 
     saveData();
@@ -6645,7 +6645,7 @@ function updateSummary(field, value) {
     if(recalcFields.includes(field)) {
         const sm = md.summary;
         const totalOther = (sm.ctripOther||0) + (sm.didiOther||0) + (sm.helloOther||0) + (sm.wukongOther||0);
-        const grandTotal = (sm.totalIncome||0) + totalOther - calcOrderCostOtherExpenses(md);
+        const grandTotal = (sm.totalIncome||0) + totalOther + calcOrderCostOtherExpenses(md);
         sm.profit = Math.round((grandTotal - (sm.partnerTotal||0) - (sm.loanExpense||0) - (sm.manualExpense || 0)) * 100) / 100;
     }
     if(currentPage === 'dashboard') renderContent();
@@ -6710,7 +6710,7 @@ function syncAllMonthsLoanExpense() {
         md.summary.loanExpense = loanTotal;
         const sm = md.summary;
         const totalOther = (sm.ctripOther||0) + (sm.didiOther||0) + (sm.helloOther||0) + (sm.wukongOther||0);
-        const grandTotal = (sm.totalIncome||0) + totalOther - calcOrderCostOtherExpenses(md);
+        const grandTotal = (sm.totalIncome||0) + totalOther + calcOrderCostOtherExpenses(md);
         sm.profit = Math.round((grandTotal - (sm.partnerTotal||0) - loanTotal - (sm.manualExpense || 0)) * 100) / 100;
     };
     Object.keys(appData.months || {}).forEach(mk => recalc(appData.months[mk]));
@@ -7212,7 +7212,7 @@ function updateVehicleSummary(plate, field, value) {
         md.summary.partnerTotal = Math.round(totalPartner * 100) / 100;
         const sm = md.summary;
         const totalOther = (sm.ctripOther||0) + (sm.didiOther||0) + (sm.helloOther||0) + (sm.wukongOther||0);
-        const grandTotal = (sm.totalIncome||0) + totalOther - calcOrderCostOtherExpenses(md);
+        const grandTotal = (sm.totalIncome||0) + totalOther + calcOrderCostOtherExpenses(md);
         sm.profit = Math.round((grandTotal - sm.partnerTotal - sm.loanExpense - (sm.manualExpense || 0)) * 100) / 100;
         // 主账合伙人原始值变化后，副账增加费用口径需重新对齐
         if(currentLayer === 'real') syncShadowAdjustmentsFromDiff();
@@ -7893,7 +7893,7 @@ function recalculateMonthSummary(monthData) {
     if(monthData.summary.profit === 0) {
         const sm = monthData.summary;
         const totalOther = (sm.ctripOther||0) + (sm.didiOther||0) + (sm.helloOther||0) + (sm.wukongOther||0);
-        const grandTotal = (sm.totalIncome||0) + totalOther - calcOrderCostOtherExpenses(monthData);
+        const grandTotal = (sm.totalIncome||0) + totalOther + calcOrderCostOtherExpenses(monthData);
         sm.profit = Math.round((grandTotal - (sm.partnerTotal||0) - (sm.loanExpense||0) - (sm.manualExpense || 0)) * 100) / 100;
     }
 }
@@ -7951,8 +7951,8 @@ function calcOtherExpensesByPlatform(monthData) {
     return map;
 }
 
-// 订单明细里抓到的成本扣款行（如滴滴「违约金扣款(元)」罚金 54）：
-// 未计入平台收入、也未从车辆实收扣减，需单独在其他费用卡片展示，并从总收入扣减。
+// 订单明细里抓到的罚金/违约金等其他费用行（如滴滴「违约金扣款(元)」54）：
+// 加到对应平台收入、在其他费用卡片展示，不从车辆实收扣减。
 function isOrderDetailCostRow(e) {
     if(!e || e.feeSource !== 'orderDetail') return false;
     if(e.feeType === '附加商品' || e.feeType === '无车牌订单') return false;
@@ -7963,7 +7963,7 @@ function isOrderDetailCostRow(e) {
     return true;
 }
 
-// 按平台汇总订单明细成本扣款：直接从对应平台收入中扣减，避免只扣总收入导致平台收入显示偏大
+// 按平台汇总订单明细罚金/违约金等其他费用：直接加到对应平台收入上
 function calcOrderCostDeductByPlatform(monthData) {
     const map = { ctrip: 0, didi: 0, hello: 0, wukong: 0, unknown: 0 };
     if(!monthData || !monthData.otherExpenses) return map;
@@ -8076,7 +8076,7 @@ function exportData() {
 
     // Summary sheet
     const totalOther = (md.summary.ctripOther||0) + (md.summary.didiOther||0) + (md.summary.helloOther||0) + (md.summary.wukongOther||0);
-    const grandTotal = Math.round(((md.summary.totalIncome||0) + totalOther - calcOrderCostOtherExpenses(md)) * 100) / 100;
+    const grandTotal = Math.round(((md.summary.totalIncome||0) + totalOther + calcOrderCostOtherExpenses(md)) * 100) / 100;
     const exportProfit = Math.round((grandTotal - (md.summary.partnerTotal||0) - (md.summary.loanExpense||0) - (md.summary.manualExpense || 0)) * 100) / 100;
     const summaryData = [
         [`${year}年${month}月份 总收入`, '', '取送收入合计', '携程收入', '滴滴收入', '哈啰收入', '悟空', '车损电费扣款', '携程其他费用', '滴滴其他费用', '哈啰其他费用', '悟空其他费用'],
