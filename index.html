@@ -2687,8 +2687,8 @@ function renderDashboard(container) {
     // 订单明细抓到的成本扣款（罚金/违约金扣款等）：其他费用卡片展示，并从总收入扣减
     const orderCostDeduct = calcOrderCostOtherExpenses(md);
     const otherCardTotal = Math.round((totalOther + orderCostDeduct) * 100) / 100;
-    // 总收入 = 四个平台收入 + 取送收入 − 其他费用里的成本扣款
-    const grandTotal = Math.round((grossOf('ctrip') + grossOf('didi') + grossOf('hello') + grossOf('wukong') + (parseFloat(s.pickupIncome) || 0) - orderCostDeduct) * 100) / 100;
+    // 总收入 = 四个平台收入 − 其他费用里的成本扣款（取送费已含在各平台收入中，不重复加）
+    const grandTotal = Math.round((grossOf('ctrip') + grossOf('didi') + grossOf('hello') + grossOf('wukong') - orderCostDeduct) * 100) / 100;
 
     // 副账套差额口径：取送费/租金等收入项差额直接扣减合伙人分成，累计到 adj.total（用于总收入卡片）。
     // 主账「合伙人收益分配」表与「各车辆收益汇总-分成」列直接显示副账原始 partnerShare，不显示累计差额。
@@ -2737,7 +2737,7 @@ function renderDashboard(container) {
                         <div class="w-7 h-7 rounded-lg bg-blue-100 text-blue-600 flex items-center justify-center"><i class="fas fa-wallet text-xs"></i></div>
                     </div>
                     <div class="text-lg font-bold text-blue-600">${fmt(grandTotal)}</div>
-                    <div class="text-[10px] text-gray-400 mt-1">${orderCostDeduct > 0 ? '含实收+取送费+其他−扣款' : '含实收+取送费+其他'}</div>
+                    <div class="text-[10px] text-gray-400 mt-1">${orderCostDeduct > 0 ? '四平台收入−扣款' : '四平台收入合计'}</div>
                 </div>
                 <div class="card summary-card rounded-xl p-4">
                     <div class="flex items-center justify-between mb-2">
@@ -2745,6 +2745,7 @@ function renderDashboard(container) {
                         <div class="w-7 h-7 rounded-lg bg-gray-100 text-gray-600 flex items-center justify-center"><i class="fas fa-truck text-xs"></i></div>
                     </div>
                     <div class="text-lg font-bold text-gray-800">${fmt(s.pickupIncome)}</div>
+                    <div class="text-[10px] text-gray-400 mt-1">已含在各平台收入中</div>
                 </div>
                 <div class="card summary-card rounded-xl p-4 ${totalShadowIncrease > 0 ? 'ring-1 ring-red-200' : ''}">
                     <div class="flex items-center justify-between mb-2">
@@ -2760,7 +2761,7 @@ function renderDashboard(container) {
                         <div class="w-7 h-7 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center"><i class="fas fa-plus-circle text-xs"></i></div>
                     </div>
                     <div class="text-lg font-bold text-amber-600">${fmt(otherCardTotal)}</div>
-                    <div class="text-[10px] text-gray-400 mt-1">${orderCostDeduct > 0 ? '从总收入扣减' : '已计入各平台收入'}</div>
+                    <div class="text-[10px] text-gray-400 mt-1">${orderCostDeduct > 0 ? '自动从总收入扣减' : '已计入各平台收入'}</div>
                 </div>
                 <div class="card summary-card rounded-xl p-4">
                     <div class="flex items-center justify-between mb-2">
@@ -2953,7 +2954,7 @@ function renderDashboard(container) {
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">滴滴收入</label><input type="number" class="table-input w-full" value="${s.didiIncome}" onchange="updateSummary('didiIncome',this.value)"></div>
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">哈啰收入</label><input type="number" class="table-input w-full" value="${s.helloIncome}" onchange="updateSummary('helloIncome',this.value)"></div>
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">悟空收入</label><input type="number" class="table-input w-full" value="${s.wukongIncome}" onchange="updateSummary('wukongIncome',this.value)"></div>
-                    <div><label class="block text-xs font-medium text-gray-500 mb-1">车损电费扣款</label><input type="number" class="table-input w-full" value="${s.damageDeduction}" onchange="updateSummary('damageDeduction',this.value)"></div>
+                    <div><label class="block text-xs font-medium text-gray-500 mb-1">车损电费扣款</label><input type="number" class="table-input w-full bg-gray-50" value="${fmt(orderCostDeduct)}" readonly title="自动取「其他费用」中订单明细成本扣款合计，每月自动扣减，无需手动填写"></div>
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">车贷支出（还款明细合计）</label><input type="number" class="table-input w-full bg-gray-50" value="${vehicleLoanTotal()}" readonly title="自动取「车辆还款明细表」还款金额合计，在还款明细页修改后自动同步"></div>
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">合伙人总计</label><input type="number" class="table-input w-full" value="${partnerShareInt(s.partnerTotal)}" onchange="updateSummary('partnerTotal',this.value)"></div>
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">其他支出</label><input type="number" class="table-input w-full" value="${s.manualExpense}" onchange="updateSummary('manualExpense',this.value)" placeholder="未填记0"></div>
@@ -7877,10 +7878,8 @@ function recalculateMonthSummary(monthData) {
     if(monthData.summary.pickupIncome === 0) monthData.summary.pickupIncome = Math.round(totalPickup * 100) / 100;
     if(monthData.summary.partnerTotal === 0) monthData.summary.partnerTotal = Math.round(totalPartner * 100) / 100;
 
-    // Calculate damage deduction from other expenses
-    if(monthData.summary.damageDeduction === 0 && monthData.otherExpenses.length > 0) {
-        monthData.summary.damageDeduction = monthData.otherExpenses.reduce((a,b) => a + (parseFloat(b.actualIncome) || 0), 0);
-    }
+    // 车损电费扣款自动取订单明细成本扣款合计（每月自动排扣，无需手动填写）
+    monthData.summary.damageDeduction = calcOrderCostOtherExpenses(monthData);
 
     // Calculate profit if it's 0 (其他费用计入收入：总收入 + 其他费用 − 合伙人 − 车贷 − 其他支出)
     if(monthData.summary.profit === 0) {
