@@ -1583,6 +1583,152 @@ function applyOneTimeDataPatches() {
         }
         appData.appliedPatches[offlineTotalFlag] = true;
     }
+
+    // 2026-12-25 最终口径（哈啰11月）：只看「合计」列（=账单汇总付款金额 27946.77），
+    // 不再按平台费15%/取送费公式二次计算；13 条负数合计（-254.98）全部实减、归入「其他费用」，
+    // 不列入车辆明细。仅修正 2026-11 哈啰订单/汇总，不动已保存的 partnerShare/partnerTotal 及其他月份。
+    const helloTotalFlag = 'patch_20261225_hello_total_only';
+    if(!appData.appliedPatches[helloTotalFlag]) {
+        const md = appData.months['2026-11'];
+        if(md && md.vehicles) {
+            const totals = {
+            "RC202611037415337697611875285":164.05,
+            "RC202610317414691143971975722":445.5,
+            "RC202610297414399970958574055":445.5,
+            "R202610302116109801460252672":-4,
+            "RC202611037415301396547148469":143.65,
+            "RC202611017414895122706093994":286.45,
+            "RC202611057415631046025686394":184.45,
+            "RC202611017414882559926293182":556.75,
+            "R202611012116919574015442944":-4,
+            "RC202611087416167399396029519":233.75,
+            "R202610312116516407163469824":-4,
+            "R202611022117251378501066752":-1.6,
+            "R202611052118346745296637952":-7,
+            "RC202611087416253822727183903":411.4,
+            "RC202611057415529878071550484":608.6,
+            "R202611137417124846391858781":149.6,
+            "RC202610307414545042069003107":346.5,
+            "R202611012116918892357189632":-1.6,
+            "RC202611087416173051572276271":427.55,
+            "R202611072118748017304674304":-3.2,
+            "RC202610087410507998292345069":2800.75,
+            "RC202611097416396559522689213":202.3,
+            "RC202611117416716983411870231":1378.7,
+            "RC202611037415243897673059606":346.5,
+            "R202611107416516930276327606":303.45,
+            "RC202611067415833974641399386":485.1,
+            "RC202611117416752902223500240":761.6,
+            "RC202611127416947771332244487":226.1,
+            "RC202611217418568180892571356":331.5,
+            "RC202611217418641977020263148":306.85,
+            "RC202611177417830223903689975":163.2,
+            "RC202611147417315134918441189":329.8,
+            "RC202611147417211295494252650":361.25,
+            "R202611162122288371844939776":-7.6,
+            "RC202611157417506900912594452":209.95,
+            "RC202611187418058290962765247":345.1,
+            "R202611152121863947148824576":-90,
+            "RC202611207418393437999270640":231.2,
+            "RC202611177417850070947370073":712.3,
+            "R202611197418233673805148748":154.7,
+            "RC202611077415976320595990201":2633.4,
+            "RC202611177417903936280174537":720.8,
+            "R202611172122534086437412864":-45,
+            "RC202611187418017278320052984":239.7,
+            "RC202611107416602544007320699":424.15,
+            "R202611142121424351659266048":-52.5,
+            "R202611167417647369965826175":175.95,
+            "RC202611137417133348279753106":419.9,
+            "RC202611217418591036560776376":1269.05,
+            "RC202611227418775713711995498":197.2,
+            "RC202611267419551193681048232":162.35,
+            "RC202611287419887558340063406":246.5,
+            "RC202611257419317291908925652":147.9,
+            "R202611227418767553274591452":76.5,
+            "RC202611267419436281831104910":233.75,
+            "RC202611187418029808887467642":1584,
+            "RC202611277419614129985160332":238,
+            "RC202611277419682735644805431":253.3,
+            "R202611227418840647175522812":136.85,
+            "RC202611257419351211413279084":243.1,
+            "RC202611297420060138715957949":-26.48,
+            "R202611252125497581747527680":-8,
+            "RC202611247419146710839555055":269.45,
+            "RC202611207418410351580680063":334.9,
+            "RC202611227418734673152193515":203.15,
+            "RC202612047421024320220778586":294.1,
+            "RC202612057421121689276866966":154.7,
+            "RC202612037420903829208448702":266.05,
+            "RC202611307420328256345176566":346.5,
+            "RC202611277419755926182371024":603.5,
+            "RC202611287419899502644179721":974.95,
+            "RC202611307420290907309371870":425,
+            "RC202612017420484657578807721":350.2,
+            "RC202612017420491525231514582":311.95,
+            "RC202612047421072546261195837":210.8
+            };
+            const addonNos = new Set(['RC202611177417903936280174537']); // 附加商品150已在其他费用，车辆实收不重复计
+            const offlineNos = new Set([
+                'R202610302116109801460252672','R202611012116919574015442944','R202610312116516407163469824',
+                'R202611022117251378501066752','R202611052118346745296637952','R202611012116918892357189632',
+                'R202611072118748017304674304','R202611162122288371844939776','R202611152121863947148824576',
+                'R202611172122534086437412864','R202611142121424351659266048','R202611252125497581747527680'
+            ]);
+            Object.keys(md.vehicles).forEach(plate => {
+                const vd = md.vehicles[plate];
+                const arr = (vd && vd.orders && vd.orders.hello) || [];
+                for(let i = arr.length - 1; i >= 0; i--) {
+                    const o = arr[i];
+                    if(!o || !o.no) continue;
+                    const t = totals[String(o.no)];
+                    if(t === undefined) continue;
+                    if(t < 0) { arr.splice(i, 1); continue; } // 负数行全部移出车辆明细
+                    o.actualIncome = t;
+                    o.totalAmount = t;
+                    o.rentalFee = t;
+                    o.platformFee = 0;
+                }
+                const vs = vd.summary || (vd.summary = {});
+                const orderSum = arr.reduce((a, o) => a + (parseFloat(o.actualIncome) || 0), 0);
+                const addonDed = arr.reduce((a, o) => a + (addonNos.has(String(o.no)) ? 150 : 0), 0);
+                vs.hello = Math.round((orderSum - addonDed - (vs.helloPf || 0)) * 100) / 100;
+                vs.rentalIncome = Math.round(((vs.didi || 0) + vs.hello + (vs.ctrip || 0) + (vs.wukong || 0)) * 100) / 100;
+                vs.totalIncome = Math.round((vs.rentalIncome + (vs.pickupFee || 0)) * 100) / 100;
+            });
+            if(!Array.isArray(md.otherExpenses)) md.otherExpenses = [];
+            Object.keys(totals).filter(no => totals[no] < 0).forEach(no => {
+                const amt = totals[no];
+                const isOffline = offlineNos.has(no);
+                const feeType = isOffline ? '线下平台服务费' : '其他费用';
+                const ex = md.otherExpenses.find(e => e && e.platform === 'hello' && String(e.orderNo) === no && e.feeSource === 'orderDetail');
+                if(ex) {
+                    ex.amount = amt; ex.actualIncome = amt; ex.feeType = feeType;
+                    ex.noVehicleDeduction = true; ex.remark = isOffline ? '线下平台服务费' : '负数行实减';
+                } else {
+                    md.otherExpenses.push({
+                        platform: 'hello', orderNo: no, plate: '', amount: amt, fee: 0, actualIncome: amt,
+                        feeType, feeSource: 'orderDetail', feeMonth: '2026-11',
+                        remark: isOffline ? '线下平台服务费' : '负数行实减', noVehicleDeduction: true
+                    });
+                }
+            });
+            const sm = md.summary || (md.summary = {});
+            let tHello = 0;
+            Object.keys(md.vehicles).forEach(plate => {
+                const vs = md.vehicles[plate].summary || {};
+                tHello += (vs.hello || 0) + (vs.helloPf || 0);
+            });
+            sm.helloIncome = Math.round(tHello * 100) / 100;
+            sm.helloOther = calcOtherExpensesByPlatform(md).hello;
+            const ocp = calcOrderCostDeductByPlatform(md);
+            const grandTotal = Math.round(((sm.ctripIncome || 0) + (sm.didiIncome || 0) + (sm.helloIncome || 0) + (sm.wukongIncome || 0) + (ocp.unknown || 0)) * 100) / 100;
+            sm.totalIncome = grandTotal;
+            sm.damageDeduction = calcOrderCostOtherExpenses(md);
+            sm.profit = Math.round((grandTotal - (sm.partnerTotal || 0) - vehicleLoanTotal() - (sm.manualExpense || 0)) * 100) / 100;
+        }
+        appData.appliedPatches[helloTotalFlag] = true;
+    }
     migrateLegacyHelloTotalMode();
 }
 
@@ -5510,16 +5656,27 @@ function parsePlatformOrders(rows, platform, type, wRows) {
             }
         }
 
-        // 哈啰批量合并账单：保留「合计」原值仅供核对；订单金额严格取表格「订单金额」列，
-        // 平台费=订单金额×15%，实收=订单金额−平台费−取送费（负数单按负数记录并扣减）。
+        // 2026-12-25 用户最终口径：账单只看「合计」列（=账单汇总付款金额），
+        // 不再按平台费/取送费等公式二次计算；负数行全部实减，归入「其他费用」，不列入车辆明细。
         if(colMap.totalAmount !== undefined && platform !== 'wukong' && platform !== 'didi') {
             order.totalAmount = rawTotal;
-            if(colMap.rentalFee === undefined) {
-                const pfRaw = colMap.platformFeeReceived !== undefined ? num(row[colMap.platformFeeReceived]) : (colMap.platformFee !== undefined ? num(row[colMap.platformFee]) : 0);
-                order.rentalFee = Math.round((rawTotal + Math.abs(pfRaw)) * 100) / 100;
+            if(rawTotal < 0) {
+                const isOfflineFee = OFFLINE_PLATFORM_FEE_RE.test(allText);
+                const feeType = isOfflineFee ? '线下平台服务费' : '其他费用';
+                otherExpenses.push({
+                    platform, orderNo: order.orderNo, plate: normPlate,
+                    amount: rawTotal, fee: 0, actualIncome: rawTotal,
+                    feeType, feeSource: 'orderDetail', feeMonth: getCurrentMonthKey(),
+                    remark: isOfflineFee ? '线下平台服务费' : '负数行实减',
+                    noVehicleDeduction: true
+                });
+                diagnostics.counts.negativeToOther = (diagnostics.counts.negativeToOther || 0) + 1;
+                continue;
             }
-            order.platformFee = calcPlatformFee(order.rentalFee);
-            order.actualIncome = calcActualIncome(order.rentalFee, order.pickupFee);
+            order.rentalFee = rawTotal;
+            order.platformFee = 0;
+            order.pickupFee = 0;
+            order.actualIncome = rawTotal;
         }
 
         // 诊断统计
@@ -6999,7 +7156,14 @@ function mergePlatformOtherExpenses(items, targetMd) {
             if(e.platform !== pf || (e.orderNo || e.plate || '') !== ono || e.feeType !== ft) return true;
             return !isAuto(e); // 旧自动条目删除；用户手动改写的同类条目保留
         });
-        grp.forEach(item => md.otherExpenses.push({...item}));
+        // 同一组内金额相同的自动条目只保留一条（订单明细负数行与费用列扫描可能对同一笔各抓一次）
+        const seenAuto = new Set();
+        grp.forEach(item => {
+            const ak = `${item.platform}|${String(item.orderNo || item.plate || '')}|${item.feeType}|${(parseFloat(item.actualIncome) || parseFloat(item.amount) || 0).toFixed(2)}`;
+            if(seenAuto.has(ak)) return;
+            seenAuto.add(ak);
+            md.otherExpenses.push({...item});
+        });
     });
     // 手动/其他条目（如无车牌订单转入）：按 平台+订单号+备注+feeSource 去重，重导入替换旧值
     manual.forEach(item => {
@@ -8177,6 +8341,8 @@ function calcOtherExpensesByPlatform(monthData) {
 function isOrderDetailCostRow(e) {
     if(!e || e.feeSource !== 'orderDetail') return false;
     if(e.feeType === '附加商品' || e.feeType === '无车牌订单') return false;
+    // 用户口径：订单明细里的负数行全部实减（正数加、负数减），一律计入对应平台收入
+    if((parseFloat(e.actualIncome) || parseFloat(e.amount) || 0) < 0) return true;
     const ft = String(e.feeType || '').trim();
     const rk = String(e.remark || '').trim();
     if(OFFLINE_PLATFORM_FEE_RE.test(ft + ' ' + rk)) return true;
