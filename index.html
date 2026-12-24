@@ -1482,6 +1482,50 @@ function applyOneTimeDataPatches() {
         }
         appData.appliedPatches[ctripFlag] = true;
     }
+    // 2026-12-25：罚金统一记入「其他费用」（正数加负数减），不算车辆明细、不扣车辆实收。
+    // 把 11 月携程「罚款 无开票」-97.92 从车辆订单明细移入 otherExpenses，同步车辆与月度汇总，不动已保存的合伙人收益。
+    const penaltyFlag = 'patch_20261225_penalty_to_other_expenses';
+    if(!appData.appliedPatches[penaltyFlag]) {
+        const md = appData.months['2026-11'];
+        if(md && md.vehicles) {
+            const penaltyNo = '1128151124133189';
+            let delta = 0;
+            Object.keys(md.vehicles).forEach(plate => {
+                const vd = md.vehicles[plate];
+                const arr = (vd && vd.orders && vd.orders.ctrip) || [];
+                for(let i = arr.length - 1; i >= 0; i--) {
+                    const o = arr[i];
+                    if(o && String(o.no) === penaltyNo && Math.abs((parseFloat(o.rentalFee) || 0) + 97.92) < 0.01) {
+                        arr.splice(i, 1);
+                        const vs = vd.summary || (vd.summary = {});
+                        const back = Math.round(Math.abs(parseFloat(o.actualIncome) || 0) * 100) / 100;
+                        ['ctrip', 'rentalIncome', 'totalIncome'].forEach(k => {
+                            vs[k] = Math.round(((vs[k] || 0) + back) * 100) / 100;
+                        });
+                        delta += back;
+                    }
+                }
+            });
+            if(!Array.isArray(md.otherExpenses)) md.otherExpenses = [];
+            if(!md.otherExpenses.some(e => String(e.orderNo || '') === penaltyNo && e.feeType === '罚金' && Math.abs((parseFloat(e.actualIncome) || 0) + 97.92) < 0.01)) {
+                md.otherExpenses.push({
+                    platform: 'ctrip', orderNo: penaltyNo, plate: '',
+                    amount: -97.92, fee: 0, actualIncome: -97.92,
+                    feeType: '罚金', feeSource: 'orderDetail', feeMonth: '',
+                    remark: '自动抓取-罚金-罚款 无开票', noVehicleDeduction: true
+                });
+            }
+            if(Math.abs(delta) > 0.005) {
+                const sm = md.summary || (md.summary = {});
+                sm.ctripIncome = Math.round(((sm.ctripIncome || 0) + delta) * 100) / 100;
+                sm.totalIncome = Math.round(((sm.totalIncome || 0) + delta) * 100) / 100;
+                sm.profit = Math.round(((sm.profit || 0) + delta) * 100) / 100;
+            }
+            const sm = md.summary || (md.summary = {});
+            sm.damageDeduction = calcOrderCostOtherExpenses(md);
+        }
+        appData.appliedPatches[penaltyFlag] = true;
+    }
     migrateLegacyHelloTotalMode();
 }
 
@@ -2823,7 +2867,7 @@ function renderDashboard(container) {
                     </div>
                     <div class="text-lg font-bold text-green-600">${fmt(grossOf('ctrip'))}</div>
                     ${pfOth.ctrip > 0 ? `<div class="text-[10px] text-amber-500 mt-1">含其他 ${fmt(pfOth.ctrip)}</div>` : ''}
-                    ${(orderCostByPf.ctrip || 0) > 0 ? `<div class="text-[10px] text-amber-500 mt-1">含订单明细其他费用 ${fmt(orderCostByPf.ctrip)}</div>` : ''}
+                    ${(orderCostByPf.ctrip || 0) !== 0 ? `<div class="text-[10px] text-amber-500 mt-1">含订单明细其他费用 ${fmt(orderCostByPf.ctrip)}</div>` : ''}
                 </div>
                 <div class="card summary-card rounded-xl p-4">
                     <div class="flex items-center justify-between mb-2">
@@ -2832,7 +2876,7 @@ function renderDashboard(container) {
                     </div>
                     <div class="text-lg font-bold text-orange-600">${fmt(grossOf('didi'))}</div>
                     ${pfOth.didi > 0 ? `<div class="text-[10px] text-amber-500 mt-1">含其他 ${fmt(pfOth.didi)}</div>` : ''}
-                    ${(orderCostByPf.didi || 0) > 0 ? `<div class="text-[10px] text-amber-500 mt-1">含订单明细其他费用 ${fmt(orderCostByPf.didi)}</div>` : ''}
+                    ${(orderCostByPf.didi || 0) !== 0 ? `<div class="text-[10px] text-amber-500 mt-1">含订单明细其他费用 ${fmt(orderCostByPf.didi)}</div>` : ''}
                 </div>
                 <div class="card summary-card rounded-xl p-4">
                     <div class="flex items-center justify-between mb-2">
@@ -2841,7 +2885,7 @@ function renderDashboard(container) {
                     </div>
                     <div class="text-lg font-bold text-sky-600">${fmt(grossOf('hello'))}</div>
                     ${pfOth.hello > 0 ? `<div class="text-[10px] text-amber-500 mt-1">含其他 ${fmt(pfOth.hello)}</div>` : ''}
-                    ${(orderCostByPf.hello || 0) > 0 ? `<div class="text-[10px] text-amber-500 mt-1">含订单明细其他费用 ${fmt(orderCostByPf.hello)}</div>` : ''}
+                    ${(orderCostByPf.hello || 0) !== 0 ? `<div class="text-[10px] text-amber-500 mt-1">含订单明细其他费用 ${fmt(orderCostByPf.hello)}</div>` : ''}
                 </div>
                 <div class="card summary-card rounded-xl p-4">
                     <div class="flex items-center justify-between mb-2">
@@ -2850,7 +2894,7 @@ function renderDashboard(container) {
                     </div>
                     <div class="text-lg font-bold text-purple-600">${fmt(grossOf('wukong'))}</div>
                     ${pfOth.wukong > 0 ? `<div class="text-[10px] text-amber-500 mt-1">含其他 ${fmt(pfOth.wukong)}</div>` : ''}
-                    ${(orderCostByPf.wukong || 0) > 0 ? `<div class="text-[10px] text-amber-500 mt-1">含订单明细其他费用 ${fmt(orderCostByPf.wukong)}</div>` : ''}
+                    ${(orderCostByPf.wukong || 0) !== 0 ? `<div class="text-[10px] text-amber-500 mt-1">含订单明细其他费用 ${fmt(orderCostByPf.wukong)}</div>` : ''}
                 </div>
                 <div class="card rounded-xl p-4 ${displayProfit >= 0 ? 'bg-gradient-to-br from-green-50 to-emerald-50 border-green-100' : 'bg-gradient-to-br from-red-50 to-rose-50 border-red-100'}">
                     <div class="flex items-center justify-between mb-2">
@@ -3011,7 +3055,7 @@ function renderDashboard(container) {
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">滴滴收入</label><input type="number" class="table-input w-full" value="${s.didiIncome}" onchange="updateSummary('didiIncome',this.value)"></div>
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">哈啰收入</label><input type="number" class="table-input w-full" value="${s.helloIncome}" onchange="updateSummary('helloIncome',this.value)"></div>
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">悟空收入</label><input type="number" class="table-input w-full" value="${s.wukongIncome}" onchange="updateSummary('wukongIncome',this.value)"></div>
-                    <div><label class="block text-xs font-medium text-gray-500 mb-1">车损电费扣款</label><input type="number" class="table-input w-full bg-gray-50" value="${fmt(orderCostOther)}" readonly title="自动取「其他费用」中订单明细罚金等金额，已计入对应平台收入，每月自动同步，无需手动填写"></div>
+                    <div><label class="block text-xs font-medium text-gray-500 mb-1">车损电费扣款</label><input type="number" class="table-input w-full bg-gray-50" value="${fmt(orderCostOther)}" readonly title="自动取「其他费用」中订单明细罚金等金额（正数加负数减，不算车辆明细），已计入对应平台收入，每月自动同步，无需手动填写"></div>
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">车贷支出（还款明细合计）</label><input type="number" class="table-input w-full bg-gray-50" value="${vehicleLoanTotal()}" readonly title="自动取「车辆还款明细表」还款金额合计，在还款明细页修改后自动同步"></div>
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">合伙人总计</label><input type="number" class="table-input w-full" value="${partnerShareInt(s.partnerTotal)}" onchange="updateSummary('partnerTotal',this.value)"></div>
                     <div><label class="block text-xs font-medium text-gray-500 mb-1">其他支出</label><input type="number" class="table-input w-full" value="${s.manualExpense}" onchange="updateSummary('manualExpense',this.value)" placeholder="未填记0"></div>
@@ -3106,7 +3150,7 @@ function renderOther(container) {
                                 <td class="text-center"><input class="table-input w-full" value="${exp.amount}" onchange="updateOtherExpense(${i},'amount',this.value)" type="number" step="0.01"></td>
                                 <td class="text-center"><input class="table-input w-full" value="${exp.fee}" onchange="updateOtherExpense(${i},'fee',this.value)" type="number" step="0.01"></td>
                                 <td class="text-center"><input class="table-input w-full" value="${exp.actualIncome}" onchange="updateOtherExpense(${i},'actualIncome',this.value)" type="number" step="0.01"></td>
-                                <td class="text-center"><span class="inline-block px-1.5 py-0.5 rounded text-xs ${exp.feeType ? 'bg-rose-100 text-rose-700' : 'bg-gray-100 text-gray-500'}">${exp.feeType || '其他'}</span>${exp.feeSource === 'wukongWorkOrder' ? '<span class="ml-1 text-xs text-emerald-600">加悟空收入</span>' : (exp.feeSource === 'wukongDeduction' ? (exp.feeMonth && exp.feeMonth === getCurrentMonthKey() ? '<span class="ml-1 text-xs text-orange-600">↓减实收</span>' : '<span class="ml-1 text-xs text-gray-400">减平台收入</span>') : (exp.feeSource === 'flowRemark' ? (exp.feeMonth && exp.feeMonth === getCurrentMonthKey() ? '<span class="ml-1 text-xs text-orange-600">↓减实收</span>' : '<span class="ml-1 text-xs text-gray-400">仅记录</span>') : (isOrderDetailCostRow(exp) ? '<span class="ml-1 text-xs text-orange-600">↓减总收入</span>' : (exp.feeSource === 'orderDetail' ? '<span class="ml-1 text-xs text-gray-400">含结算</span>' : (isManualCostRow(exp) ? '<span class="ml-1 text-xs text-orange-600">↓减实收</span>' : (exp.feeType === '无车牌订单' ? '<span class="ml-1 text-xs text-emerald-600">计入收入</span>' : ''))))))}</td>
+                                <td class="text-center"><span class="inline-block px-1.5 py-0.5 rounded text-xs ${exp.feeType ? 'bg-rose-100 text-rose-700' : 'bg-gray-100 text-gray-500'}">${exp.feeType || '其他'}</span>${exp.feeSource === 'wukongWorkOrder' ? '<span class="ml-1 text-xs text-emerald-600">加悟空收入</span>' : (exp.feeSource === 'wukongDeduction' ? (exp.feeMonth && exp.feeMonth === getCurrentMonthKey() ? '<span class="ml-1 text-xs text-orange-600">↓减实收</span>' : '<span class="ml-1 text-xs text-gray-400">减平台收入</span>') : (exp.feeSource === 'flowRemark' ? (exp.feeMonth && exp.feeMonth === getCurrentMonthKey() ? '<span class="ml-1 text-xs text-orange-600">↓减实收</span>' : '<span class="ml-1 text-xs text-gray-400">仅记录</span>') : (isOrderDetailCostRow(exp) ? '<span class="ml-1 text-xs text-orange-600">±计入收入</span>' : (exp.feeSource === 'orderDetail' ? '<span class="ml-1 text-xs text-gray-400">含结算</span>' : (isManualCostRow(exp) ? '<span class="ml-1 text-xs text-orange-600">↓减实收</span>' : (exp.feeType === '无车牌订单' ? '<span class="ml-1 text-xs text-emerald-600">计入收入</span>' : ''))))))}</td>
                                 <td class="text-center"><input class="table-input w-full" value="${exp.plate || ''}" onchange="updateOtherExpense(${i},'plate',this.value)" placeholder="车牌"></td>
                                 <td class="text-center"><input class="table-input w-full" value="${exp.remark}" onchange="updateOtherExpense(${i},'remark',this.value)"></td>
                                 <td class="text-center"><button onclick="deleteOtherExpense(${i})" class="text-red-500 hover:text-red-700 transition"><i class="fas fa-trash"></i></button></td>
@@ -3963,7 +4007,7 @@ function renderPlatformSync(container) {
                         ${stats.count} 条订单 · ¥${fmt(stats.total)}
                     </div>
                 </div>
-                ${(orderCostByPf[pf.key] || 0) > 0 ? `<div class="px-5 py-1.5 text-[11px] text-amber-700 bg-amber-50 border-b border-amber-100">含订单明细其他费用 +¥${fmt(orderCostByPf[pf.key])}</div>` : ''}
+                ${(orderCostByPf[pf.key] || 0) !== 0 ? `<div class="px-5 py-1.5 text-[11px] text-amber-700 bg-amber-50 border-b border-amber-100">含订单明细其他费用 ${orderCostByPf[pf.key] > 0 ? '+' : '-'}¥${fmt(Math.abs(orderCostByPf[pf.key]))}</div>` : ''}
                 <div class="p-5 space-y-4">
                     <!-- Quick Links -->
                     <div class="${pf.lightColor} rounded-lg p-3 space-y-2">
@@ -5763,7 +5807,7 @@ function parseCtripOrders(orderRows, flowRows) {
         status: ['订单状态', '状态']
     };
     const orderHeaderRowIdx = findHeaderRow(orderRows, orderHeaders);
-    if(orderHeaderRowIdx < 0) return {orders, plateMapSize: plateByOrderNo.size, ambiguousDates: ambiguousDates.size, unmatchedKeys: 0};
+    if(orderHeaderRowIdx < 0) return {orders, otherExpenses: [], plateMapSize: plateByOrderNo.size, ambiguousDates: ambiguousDates.size, unmatchedKeys: 0};
     const oColMap = buildColMap(orderRows[orderHeaderRowIdx], orderHeaders);
 
     // 兜底：表头未识别到订单号列时，按数据特征自动探测（订单号通常是 6-32 位、以数字为主、不含中文/货币/纯小数金额/日期）
@@ -5827,8 +5871,11 @@ function parseCtripOrders(orderRows, flowRows) {
             order.rentalFee = rentalFee;
             order.platformFee = calcPlatformFee(rentalFee);
             order.actualIncome = calcActualIncome(rentalFee, pickupFee);
+        } else if(rentalFee < 0 && orderNo && /罚金|罚款|违约金|违约|扣款/.test(allText)) {
+            // 负数罚金行（如「罚款 无开票」）：记入其他费用（正数加负数减），不算车辆明细、不扣车辆实收
+            continue;
         } else if(rentalFee < 0 && orderNo) {
-            // 负数单（如「罚款/无开票」冲减行）：不套 15% 平台费，实收按订单金额原值记负数，保证结算价金额合计吻合
+            // 其他负数冲减行：不套 15% 平台费，实收按订单金额原值记负数，保证结算价金额合计吻合
             order.rentalFee = rentalFee;
             order.platformFee = 0;
             order.actualIncome = Math.round((rentalFee - pickupFee) * 100) / 100;
@@ -6420,7 +6467,7 @@ function autoRecalculateAll() {
     md.summary.totalIncome = Math.round((totalDidi + totalHello + totalCtrip + totalWukong) * 100) / 100;
     md.summary.partnerTotal = Math.round(totalPartner * 100) / 100;
 
-    // 其他费用变化后，按「总收入 + 其他费用合计 − 订单明细成本扣款」重算月利润
+    // 其他费用变化后，按「四平台收入之和（含订单明细罚金正数加负数减）」重算月利润
     const sm = md.summary;
     const totalOther = (sm.ctripOther||0) + (sm.didiOther||0) + (sm.helloOther||0) + (sm.wukongOther||0);
     const grandTotal = (sm.totalIncome||0) + totalOther + calcOrderCostOtherExpenses(md);
@@ -7093,7 +7140,7 @@ function scanFeeColumns(sheets, platform) {
                 if(!(val > 0)) {
                     if(val < 0) {
                         const {plate, orderNo} = grabCommon();
-                        refunds.push({platform, orderNo, plate, feeType: fc.feeType, amount: Math.abs(val)});
+                        refunds.push({platform, orderNo, plate, feeType: fc.feeType, amount: Math.abs(val), feeSource: 'orderDetail'});
                     }
                     return;
                 }
@@ -7125,7 +7172,7 @@ function scanFeeColumns(sheets, platform) {
                 if(!(val > 0)) {
                     if(val < 0) {
                         const {plate, orderNo} = grabCommon();
-                        refunds.push({platform, orderNo, plate, feeType: hitType, amount: Math.abs(val)});
+                        refunds.push({platform, orderNo, plate, feeType: hitType, amount: Math.abs(val), feeSource: 'flowRemark'});
                     }
                     continue;
                 }
@@ -7135,11 +7182,24 @@ function scanFeeColumns(sheets, platform) {
             }
         }
     });
-    // 正负冲正成对的行（如已取消订单的违约金 128 与 -128）净额为 0，正数额不能留在其他费用里
+    // 正负冲正成对的行（如已取消订单的违约金 128 与 -128）净额为 0，正数额不能留在其他费用里；
+    // 未配对的负数罚金行（如携程「罚款 无开票」-97.92）按原值记入其他费用（正数加负数减），不算车辆明细、不扣车辆实收。
     if(refunds.length) {
         const refundKey = e => `${e.platform}|${e.orderNo || e.plate || ''}|${e.feeType}|${Math.abs(parseFloat(e.amount) || 0).toFixed(2)}`;
         const refundKeys = new Set(refunds.map(refundKey));
+        const positiveKeys = new Set(out.map(refundKey));
         out = out.filter(e => !refundKeys.has(refundKey(e)));
+        refunds.forEach(r => {
+            if(positiveKeys.has(refundKey(r))) return; // 与正数成对冲正，净额 0
+            const val = -Math.round(Math.abs(parseFloat(r.amount) || 0) * 100) / 100;
+            out.push({
+                platform: r.platform, orderNo: r.orderNo || '', plate: r.plate || '',
+                amount: val, fee: 0, actualIncome: val,
+                feeType: r.feeType, feeSource: r.feeSource || 'orderDetail',
+                feeMonth: '', remark: `自动抓取-${r.feeType}-负数罚金/冲减`,
+                noVehicleDeduction: true
+            });
+        });
     }
     // 跨表去重（2026-10-21）：哈啰等平台「订单明细」（表头费用列，汇总值）与「费用项流水」
     // （费用类型为单元格值，拆分行）会命中同一笔费用——如违章在明细=1000、流水=300+700 两行。
@@ -7948,7 +8008,7 @@ function recalculateMonthSummary(monthData) {
     if(monthData.summary.pickupIncome === 0) monthData.summary.pickupIncome = Math.round(totalPickup * 100) / 100;
     if(monthData.summary.partnerTotal === 0) monthData.summary.partnerTotal = Math.round(totalPartner * 100) / 100;
 
-    // 车损电费扣款自动取订单明细成本扣款合计（每月自动排扣，无需手动填写）
+    // 车损电费扣款自动取订单明细罚金等净额（正数加负数减，不算车辆明细，每月自动同步）
     monthData.summary.damageDeduction = calcOrderCostOtherExpenses(monthData);
 
     // Calculate profit if it's 0 (其他费用计入收入：总收入 + 其他费用 − 合伙人 − 车贷 − 其他支出)
@@ -8013,8 +8073,8 @@ function calcOtherExpensesByPlatform(monthData) {
     return map;
 }
 
-// 订单明细里抓到的罚金/违约金等其他费用行（如滴滴「违约金扣款(元)」54）：
-// 加到对应平台收入、在其他费用卡片展示，不从车辆实收扣减。
+// 订单明细里抓到的罚金/违约金等其他费用行（如滴滴「违约金扣款(元)」54、携程「罚款 无开票」-97.92）：
+// 记入其他费用、按带符号加到对应平台收入（正数加负数减），不算车辆明细、不从车辆实收扣减。
 function isOrderDetailCostRow(e) {
     if(!e || e.feeSource !== 'orderDetail') return false;
     if(e.feeType === '附加商品' || e.feeType === '无车牌订单') return false;
@@ -8025,7 +8085,7 @@ function isOrderDetailCostRow(e) {
     return true;
 }
 
-// 按平台汇总订单明细罚金/违约金等其他费用：直接加到对应平台收入上
+// 按平台汇总订单明细罚金/违约金等其他费用：正数加、负数减，直接加到对应平台收入上
 function calcOrderCostDeductByPlatform(monthData) {
     const map = { ctrip: 0, didi: 0, hello: 0, wukong: 0, unknown: 0 };
     if(!monthData || !monthData.otherExpenses) return map;
@@ -8039,7 +8099,8 @@ function calcOrderCostDeductByPlatform(monthData) {
         if(!isOrderDetailCostRow(e)) return;
         const p = String(e.platform || '').trim().toLowerCase();
         const key = Object.keys(aliases).find(k => aliases[k].includes(p)) || 'unknown';
-        map[key] += Math.abs(parseFloat(e.actualIncome) || parseFloat(e.amount) || 0);
+        const raw = e.actualIncome !== undefined && e.actualIncome !== '' ? parseFloat(e.actualIncome) : parseFloat(e.amount);
+        if(isFinite(raw)) map[key] += raw;
     });
     Object.keys(map).forEach(k => map[k] = Math.round(map[k] * 100) / 100);
     return map;
