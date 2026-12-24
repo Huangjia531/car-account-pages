@@ -1564,6 +1564,25 @@ function applyOneTimeDataPatches() {
         }
         appData.appliedPatches[offlineFlag] = true;
     }
+    // 2026-12-25：哈啰「续订平台费」行 RC202611297420060138715957949 金额此前误取「平台服务费」列 -44.40，
+    // Excel「合计」列（付款金额口径）为 -26.48（该行还含其他费用项净额 +17.92），导致系统少 17.92。
+    // 修正该条其他费用为「合计」列原值，同步只读车损电费扣款；不动车辆订单与已保存的合伙人收益。
+    const offlineTotalFlag = 'patch_20261225_offline_fee_total_amount';
+    if(!appData.appliedPatches[offlineTotalFlag]) {
+        const md = appData.months['2026-11'];
+        if(md && Array.isArray(md.otherExpenses)) {
+            const target = md.otherExpenses.find(e => e && e.platform === 'hello'
+                && e.feeType === '线下平台服务费'
+                && String(e.orderNo) === 'RC202611297420060138715957949');
+            if(target) {
+                target.amount = -26.48;
+                target.actualIncome = -26.48;
+            }
+            const sm = md.summary || (md.summary = {});
+            sm.damageDeduction = calcOrderCostOtherExpenses(md);
+        }
+        appData.appliedPatches[offlineTotalFlag] = true;
+    }
     migrateLegacyHelloTotalMode();
 }
 
@@ -7149,7 +7168,7 @@ function scanFeeColumns(sheets, platform) {
         const hdrIdx = findFeeHeaderRow(rows);
         if(hdrIdx < 0) return;
         const hdr = (rows[hdrIdx] || []).map(c => String(c).trim());
-        let orderNoCol = -1, orderNoPri = 99, plateCol = -1, dateCol = -1;
+        let orderNoCol = -1, orderNoPri = 99, plateCol = -1, dateCol = -1, totalCol = -1;
         const feeCols = [];
         const valCols = [];   // 费用类型可能作为「值」出现的列（流水类型/备注等）
         const amtCols = [];   // 行内候选金额列 {col, pri}
@@ -7159,6 +7178,8 @@ function scanFeeColumns(sheets, platform) {
             if(onoPri < orderNoPri) { orderNoPri = onoPri; orderNoCol = i; }
             if(plateCol < 0 && /车牌|车牌号|车牌照/.test(h)) plateCol = i;
             if(dateCol < 0 && /日期|时间|账期|结算日期|交易日期|流水日期|下单日期|订单日期|取还车日期|取车日期|还车日期|创建时间|记账日期/.test(h)) dateCol = i;
+            // 精确「合计」列：Excel 付款金额结算口径（如续订平台费行的合计可能含其他费用项净额，不等于平台服务费列）
+            if(totalCol < 0 && h.replace(/[（(].*?[）)]/g, '').replace(/[\s,，。:：￥$元]/g, '') === '合计') totalCol = i;
             for(const ft of Object.keys(FEE_KEYWORDS)) {
                 if(FEE_KEYWORDS[ft].some(k => h.includes(k)) && !/退款|退|返还|退还/.test(h)) {
                     feeCols.push({col: i, feeType: ft, header: h});
@@ -7231,6 +7252,14 @@ function scanFeeColumns(sheets, platform) {
                     if(!isNaN(v)) { val = v; return true; }
                     return false;
                 });
+                // 线下平台服务费优先取精确「合计」列（Excel 付款金额口径）：
+                // 该行可能同时含其他费用项，合计不等于平台服务费列。
+                // 例：11月 RC202611297420060138715957949 平台服务费 -44.40、合计 -26.48，相差 17.92。
+                if(hitType === '线下平台服务费' && totalCol >= 0) {
+                    const rawTotal = String(row[totalCol] || '').replace(/[^\d.\-]/g, '');
+                    const vTotal = parseFloat(rawTotal);
+                    if(isFinite(vTotal)) val = vTotal;
+                }
                 const {plate, orderNo} = grabCommon();
                 if(hitType === '线下平台服务费') {
                     if(!isFinite(val) || val === 0) continue;
