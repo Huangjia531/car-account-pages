@@ -1430,6 +1430,58 @@ function applyOneTimeDataPatches() {
         });
         appData.appliedPatches[refundFlag] = true;
     }
+    // 2026-12-25：修复 11 月携程 514.78 差额（同号异单 1128151738445340 被迁移覆盖少 612.70；
+    // 「罚款/无开票」负数行 -97.92 实收被置 0 少扣 97.92）。只补两笔订单与收入汇总，不动任何已保存的合伙人收益。
+    const ctripFlag = 'patch_20261225_ctrip_514_78';
+    if(!appData.appliedPatches[ctripFlag]) {
+        const md = appData.months['2026-11'];
+        if(md && md.vehicles) {
+            let delta = 0;
+            const negVd = md.vehicles['粤DDL2965'];
+            const negArr = (negVd && negVd.orders && negVd.orders.ctrip) || [];
+            const neg = negArr.find(o => String(o.no) === '1128151124133189');
+            if(neg && (parseFloat(neg.actualIncome) || 0) === 0 && Math.abs((parseFloat(neg.rentalFee) || 0) + 97.92) < 0.01) {
+                neg.platformFee = 0;
+                neg.actualIncome = -97.92;
+                const vs = negVd.summary || (negVd.summary = {});
+                vs.ctrip = Math.round(((vs.ctrip || 0) - 97.92) * 100) / 100;
+                vs.rentalIncome = Math.round(((vs.rentalIncome || 0) - 97.92) * 100) / 100;
+                vs.totalIncome = Math.round(((vs.totalIncome || 0) - 97.92) * 100) / 100;
+                delta -= 97.92;
+            }
+            const v8681 = md.vehicles['粤VDD8681'];
+            if(v8681) {
+                if(!v8681.orders) v8681.orders = {};
+                if(!v8681.orders.ctrip) v8681.orders.ctrip = [];
+                const arr = v8681.orders.ctrip;
+                const has = arr.some(o => String(o.no) === '1128151738445340' && Math.abs((parseFloat(o.rentalFee) || 0) - 720.82) < 0.01);
+                if(!has) {
+                    const slot = arr.findIndex(o => !o.no && !o.rentalFee && !o.actualIncome);
+                    const idx = slot >= 0 ? slot : arr.length;
+                    if(slot < 0) arr.push({});
+                    arr[idx] = {
+                        no: '1128151738445340', rentalFee: 720.82, pickupFee: 0,
+                        platformFee: 108.12, actualIncome: 612.70, period: '2',
+                        pickupTime: '2026.11.09', returnTime: '2026.11.11',
+                        excelPlate: '粤VDD8681', plateSource: '明细表车牌列', guestName: '张墨',
+                        refundFee: '', oilFee: '', deductionFee: '', totalAmount: '', incomeMode: ''
+                    };
+                    const vs = v8681.summary || (v8681.summary = {});
+                    vs.ctrip = Math.round(((vs.ctrip || 0) + 612.70) * 100) / 100;
+                    vs.rentalIncome = Math.round(((vs.rentalIncome || 0) + 612.70) * 100) / 100;
+                    vs.totalIncome = Math.round(((vs.totalIncome || 0) + 612.70) * 100) / 100;
+                    delta += 612.70;
+                }
+            }
+            if(Math.abs(delta) > 0.005) {
+                const sm = md.summary || (md.summary = {});
+                sm.ctripIncome = Math.round(((sm.ctripIncome || 0) + delta) * 100) / 100;
+                sm.totalIncome = Math.round(((sm.totalIncome || 0) + delta) * 100) / 100;
+                sm.profit = Math.round(((sm.profit || 0) + delta) * 100) / 100;
+            }
+        }
+        appData.appliedPatches[ctripFlag] = true;
+    }
     migrateLegacyHelloTotalMode();
 }
 
@@ -5775,6 +5827,11 @@ function parseCtripOrders(orderRows, flowRows) {
             order.rentalFee = rentalFee;
             order.platformFee = calcPlatformFee(rentalFee);
             order.actualIncome = calcActualIncome(rentalFee, pickupFee);
+        } else if(rentalFee < 0 && orderNo) {
+            // 负数单（如「罚款/无开票」冲减行）：不套 15% 平台费，实收按订单金额原值记负数，保证结算价金额合计吻合
+            order.rentalFee = rentalFee;
+            order.platformFee = 0;
+            order.actualIncome = Math.round((rentalFee - pickupFee) * 100) / 100;
         } else if(rawActualIncome > 0) {
             // 订单金额缺失：用结算/实收金额反推订单金额，再按公式算实收，保证口径一致
             order.rentalFee = inferRentalFee(rawActualIncome, pickupFee);
@@ -5906,14 +5963,19 @@ function normalizePlate(plate) {
 
 // ==================== Auto-fill Platform Orders to Vehicles ====================
 // 在整月数据里按订单号定位一条订单（返回 {plate, idx}），用于纠正挂错车辆的订单
-function findOrderLocation(md, platform, orderNo) {
+// 传入 refOrder 时额外校验订单金额，避免账单中「不同订单共用同一订单号」被误判为同一笔而迁移覆盖
+function findOrderLocation(md, platform, orderNo, refOrder) {
     if(!orderNo) return null;
     const vehicles = md.vehicles || {};
     const plates = Object.keys(vehicles);
     for(let i = 0; i < plates.length; i++) {
         const arr = (vehicles[plates[i]].orders && vehicles[plates[i]].orders[platform]) || [];
         for(let j = 0; j < arr.length; j++) {
-            if(arr[j] && String(arr[j].no) === String(orderNo)) return {plate: plates[i], idx: j};
+            if(arr[j] && String(arr[j].no) === String(orderNo)) {
+                if(refOrder && refOrder.rentalFee !== undefined && refOrder.rentalFee !== '' &&
+                   Math.abs((parseFloat(arr[j].rentalFee) || 0) - (parseFloat(refOrder.rentalFee) || 0)) > 0.01) continue;
+                return {plate: plates[i], idx: j};
+            }
         }
     }
     return null;
@@ -6177,8 +6239,8 @@ function fillPlatformOrdersToVehicles(orders, platform, targetMd) {
             );
             if(exists) return;
 
-            // 订单号已存在但挂在别的车下：说明之前车牌关联有误，迁移到正确车辆
-            const prevLoc = order.orderNo ? findOrderLocation(md, platform, order.orderNo) : null;
+            // 订单号已存在但挂在别的车下：说明之前车牌关联有误，迁移到正确车辆（金额不同则不迁移，避免同号异单被覆盖）
+            const prevLoc = order.orderNo ? findOrderLocation(md, platform, order.orderNo, order) : null;
             if(prevLoc && prevLoc.plate !== matchedPlate) {
                 const srcVd = md.vehicles[prevLoc.plate];
                 const srcArr = srcVd.orders[platform] || [];
