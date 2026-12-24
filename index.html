@@ -1526,6 +1526,44 @@ function applyOneTimeDataPatches() {
         }
         appData.appliedPatches[penaltyFlag] = true;
     }
+    // 2026-12-25：哈啰「线下续订平台费」已抓入其他费用「线下平台服务费」（正数加负数减），
+    // 但 11 月导入时这些负数行同时进了车辆订单明细，造成重复扣减 217.42（Excel 付款金额 27946.77 vs 系统 27729.35）。
+    // 把已进其他费用的同订单号负数哈啰订单从车辆明细移出，同步车辆与月度汇总，不动已保存的合伙人收益。
+    const offlineFlag = 'patch_20261225_offline_platform_fee_orders';
+    if(!appData.appliedPatches[offlineFlag]) {
+        const md = appData.months['2026-11'];
+        if(md && md.vehicles && Array.isArray(md.otherExpenses)) {
+            const feeNos = new Set(md.otherExpenses
+                .filter(e => e && e.platform === 'hello' && e.feeType === '线下平台服务费' && e.orderNo)
+                .map(e => String(e.orderNo)));
+            let delta = 0;
+            if(feeNos.size) {
+                Object.keys(md.vehicles).forEach(plate => {
+                    const vd = md.vehicles[plate];
+                    const arr = (vd && vd.orders && vd.orders.hello) || [];
+                    for(let i = arr.length - 1; i >= 0; i--) {
+                        const o = arr[i];
+                        if(o && feeNos.has(String(o.no)) && (parseFloat(o.actualIncome) || 0) < 0) {
+                            arr.splice(i, 1);
+                            const back = Math.round(Math.abs(parseFloat(o.actualIncome) || 0) * 100) / 100;
+                            const vs = vd.summary || (vd.summary = {});
+                            ['hello', 'rentalIncome', 'totalIncome'].forEach(k => {
+                                vs[k] = Math.round(((vs[k] || 0) + back) * 100) / 100;
+                            });
+                            delta += back;
+                        }
+                    }
+                });
+            }
+            if(Math.abs(delta) > 0.005) {
+                const sm = md.summary || (md.summary = {});
+                sm.helloIncome = Math.round(((sm.helloIncome || 0) + delta) * 100) / 100;
+                sm.totalIncome = Math.round(((sm.totalIncome || 0) + delta) * 100) / 100;
+                sm.profit = Math.round(((sm.profit || 0) + delta) * 100) / 100;
+            }
+        }
+        appData.appliedPatches[offlineFlag] = true;
+    }
     migrateLegacyHelloTotalMode();
 }
 
@@ -5335,6 +5373,13 @@ function parsePlatformOrders(rows, platform, type, wRows) {
         if(allText.includes('合计') || allText.includes('总计') || allText.includes('小计')) {
             diagnostics.counts.skipped++;
             if(diagnostics.skippedRows.length < 20) diagnostics.skippedRows.push({idx:i, reason:'合计/汇总行', preview:allText.slice(0,60)});
+            continue;
+        }
+        // 哈啰线下续订平台费（备注列「续订平台费」）：只由 scanFeeColumns 抓入其他费用「线下平台服务费」，
+        // 不生成车辆订单明细，避免同一行既扣订单实收又进其他费用造成重复扣减（2026-12-25）
+        if(platform === 'hello' && OFFLINE_PLATFORM_FEE_RE.test(allText)) {
+            diagnostics.counts.skipped++;
+            if(diagnostics.skippedRows.length < 20) diagnostics.skippedRows.push({idx:i, reason:'线下续订平台费(归其他费用)', preview:allText.slice(0,60)});
             continue;
         }
 
