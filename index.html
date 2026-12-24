@@ -6990,12 +6990,15 @@ const FEE_KEYWORDS = {
     '罚金': ['罚金', '违约金', '违约', '罚款'],
     '电费': ['电费', '能源', '充电'],
     // 附加商品（如「附加商品_儿童座椅」「附加商品_专属司机」）：进其他费用展示、计入平台收入，并从匹配车辆实收扣减
-    '附加商品': ['附加商品']
+    '附加商品': ['附加商品'],
+    // 哈啰线下续订平台费（备注列「续订平台费」/「线下续订平台费」）：进其他费用、备注「线下平台服务费」，
+    // 正数加负数减计入对应平台收入，不算车辆明细、不扣车辆实收
+    '线下平台服务费': ['线下续订平台费', '续订平台费', '线下平台服务费']
 };
 
 // 在前几行里找表头行（含最多已知表头词的那行）
 function findFeeHeaderRow(rows) {
-    const known = ['订单号', '单号', '订单编号', '订单', '车牌', '车损', '违章', '罚金', '电费', '违约金', '维修', '能源', '扣款', '实扣', '附加商品'];
+    const known = ['订单号', '单号', '订单编号', '订单', '车牌', '车损', '违章', '罚金', '电费', '违约金', '维修', '能源', '扣款', '实扣', '附加商品', '线下', '续订'];
     let best = -1, bestScore = 0;
     for(let i = 0; i < Math.min(rows.length, 6); i++) {
         const r = rows[i] || [];
@@ -7094,8 +7097,8 @@ function scanFeeColumns(sheets, platform) {
     sheets.forEach(sh => {
         if(/附加商品/.test(String(sh.name || ''))) out.push(...scanAddonProductSheet(sh, platform));
     });
-    // 行内金额列优先级：结算价金额 > 实扣/扣款金额 > 底价金额 > 金额
-    const AMT_PRIORITY = [/^结算价金额$/, /实扣.*金额|扣款金额/, /底价金额/, /^金额$/];
+    // 行内金额列优先级：结算价金额 > 实扣/扣款金额 > 底价金额 > 金额 > 平台服务费/平台费
+    const AMT_PRIORITY = [/^结算价金额$/, /实扣.*金额|扣款金额/, /底价金额/, /^金额$/, /平台服务费|平台费/];
     sheets.forEach(sh => {
         const rows = sh.rows || [];
         const hdrIdx = findFeeHeaderRow(rows);
@@ -7137,6 +7140,14 @@ function scanFeeColumns(sheets, platform) {
             feeCols.forEach(fc => {
                 const raw = String(row[fc.col] || '').replace(/[^\d.\-]/g, '');
                 const val = parseFloat(raw);
+                // 线下平台服务费：带符号记录（正数加、负数减），备注固定「线下平台服务费」，不算车辆明细、不扣车辆实收
+                if(fc.feeType === '线下平台服务费') {
+                    if(!isFinite(val) || val === 0) return;
+                    const {plate, orderNo} = grabCommon();
+                    const amount = Math.round(val * 100) / 100;
+                    out.push({platform, orderNo, plate, amount, fee: 0, actualIncome: amount, feeType: '线下平台服务费', feeSource: 'orderDetail', feeMonth, remark: '线下平台服务费', noVehicleDeduction: true});
+                    return;
+                }
                 if(!(val > 0)) {
                     if(val < 0) {
                         const {plate, orderNo} = grabCommon();
@@ -7148,12 +7159,18 @@ function scanFeeColumns(sheets, platform) {
                 const amount = Math.round(val * 100) / 100; // 正数记录；订单明细来源不减实收
                 out.push({platform, orderNo, plate, amount, fee: 0, actualIncome: amount, feeType: fc.feeType, feeSource: 'orderDetail', feeMonth, remark: `自动抓取-${fc.feeType}-${fc.header}`});
             });
-            // ② 费用类型是单元格值（仅当本表没有表头费用列时启用，避免同表重复）
-            if(feeCols.length === 0 && valCols.length) {
+            // ② 费用类型是单元格值（仅当本表没有表头费用列时启用，避免同表重复；
+            //    哈啰「续订平台费」写在备注列，可与表头费用列共存，此时只识别线下平台服务费）
+            const offlineRemarkHit = valCols.length > 0 && valCols.some(vi =>
+                FEE_KEYWORDS['线下平台服务费'].some(k => String(row[vi] || '').includes(k)));
+            if(valCols.length && (feeCols.length === 0 || offlineRemarkHit)) {
                 let hitType = '', hitVal = '';
                 for(const vi of valCols) {
                     const txt = String(row[vi] || '').trim();
                     if(!txt) continue;
+                    const offlineKw = FEE_KEYWORDS['线下平台服务费'].find(k => txt.includes(k));
+                    if(offlineKw) { hitType = '线下平台服务费'; hitVal = txt; break; }
+                    if(feeCols.length > 0) continue; // 已有表头费用列时，其余类型只走 ①，避免重复
                     for(const ft of Object.keys(FEE_KEYWORDS)) {
                         const kw = FEE_KEYWORDS[ft].find(k => txt.includes(k));
                         if(kw) { hitType = ft; hitVal = txt; break; }
@@ -7169,14 +7186,19 @@ function scanFeeColumns(sheets, platform) {
                     if(!isNaN(v)) { val = v; return true; }
                     return false;
                 });
+                const {plate, orderNo} = grabCommon();
+                if(hitType === '线下平台服务费') {
+                    if(!isFinite(val) || val === 0) continue;
+                    const amount = Math.round(val * 100) / 100; // 带符号：正数加、负数减
+                    out.push({platform, orderNo, plate, amount, fee: 0, actualIncome: amount, feeType: '线下平台服务费', feeSource: 'orderDetail', feeMonth, remark: '线下平台服务费', noVehicleDeduction: true});
+                    continue;
+                }
                 if(!(val > 0)) {
                     if(val < 0) {
-                        const {plate, orderNo} = grabCommon();
                         refunds.push({platform, orderNo, plate, feeType: hitType, amount: Math.abs(val), feeSource: 'flowRemark'});
                     }
                     continue;
                 }
-                const {plate, orderNo} = grabCommon();
                 const amount = Math.round(val * 100) / 100; // 正数记录；流水备注来源「当月」才减实收
                 out.push({platform, orderNo, plate, amount, fee: 0, actualIncome: amount, feeType: hitType, feeSource: 'flowRemark', feeMonth, remark: `自动抓取-${hitType}-${hitVal}`});
             }
@@ -7239,12 +7261,15 @@ function scanFeeColumns(sheets, platform) {
 //（违约金/罚金/违章/车损/维修/电费/能源/扣款）。这类行：从车辆实收扣减（vehicleFeeDeduction），
 // 同时其金额计入平台收入（calcOtherExpensesByPlatform，用户口径"其他费用金额要加到平台收入"），
 // 相抵后平台收入净额不变，车辆实收体现该车承担的成本。
-const COST_FEE_RE = /违约金|违约|罚金|罚款|违章|车损|维修|事故|剐蹭|划痕|电费|能源|充电|扣款/;
+const COST_FEE_RE = /违约金|违约|罚金|罚款|违章|车损|维修|事故|剐蹭|划痕|电费|能源|充电|扣款|线下平台服务费|续订平台费/;
+// 哈啰线下续订平台费：只按带符号计入平台收入（正数加负数减），不进车辆明细、不扣车辆实收
+const OFFLINE_PLATFORM_FEE_RE = /线下续订平台费|续订平台费|线下平台服务费/;
 function isManualCostRow(e) {
     if(!e || e.feeSource) return false;               // 自动抓取行走 feeSource 原有口径
     if(e.feeType === '无车牌订单') return false;       // 无车牌订单转入是收入行
     const ft = String(e.feeType || '').trim();
     const rk = String(e.remark || '').trim();
+    if(OFFLINE_PLATFORM_FEE_RE.test(ft + ' ' + rk)) return false; // 线下平台服务费不扣车辆实收
     if(ft && COST_FEE_RE.test(ft)) return true;
     // feeType 为空时看备注；排除「押金分账/分账/转入」等收入型备注
     if(!ft && rk && COST_FEE_RE.test(rk) && !/押金|分账|转入|退款|返还/.test(rk)) return true;
@@ -8073,13 +8098,14 @@ function calcOtherExpensesByPlatform(monthData) {
     return map;
 }
 
-// 订单明细里抓到的罚金/违约金等其他费用行（如滴滴「违约金扣款(元)」54、携程「罚款 无开票」-97.92）：
+// 订单明细里抓到的罚金/违约金/线下平台服务费等其他费用行（如滴滴「违约金扣款(元)」54、携程「罚款 无开票」-97.92、哈啰「续订平台费」）：
 // 记入其他费用、按带符号加到对应平台收入（正数加负数减），不算车辆明细、不从车辆实收扣减。
 function isOrderDetailCostRow(e) {
     if(!e || e.feeSource !== 'orderDetail') return false;
     if(e.feeType === '附加商品' || e.feeType === '无车牌订单') return false;
     const ft = String(e.feeType || '').trim();
     const rk = String(e.remark || '').trim();
+    if(OFFLINE_PLATFORM_FEE_RE.test(ft + ' ' + rk)) return true;
     if(!COST_FEE_RE.test(ft + ' ' + rk)) return false;
     if(/押金|分账|转入|退款|返还/.test(rk) && !/扣款|罚金|违约金/.test(rk)) return false;
     return true;
