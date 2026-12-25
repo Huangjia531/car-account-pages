@@ -3315,6 +3315,19 @@ function renderLoans(container) {
     `;
 }
 
+// 悟空工单明细：正数加悟空收入、负数减悟空收入（不扣车辆实收）
+function wukongWorkOrderAmount(e) {
+    const raw = e.actualIncome !== undefined && e.actualIncome !== '' ? parseFloat(e.actualIncome) : parseFloat(e.amount);
+    return Math.round((isFinite(raw) ? raw : 0) * 100) / 100;
+}
+function wukongWorkOrderBadge(e) {
+    if(!e || e.feeSource !== 'wukongWorkOrder') return '';
+    const amt = wukongWorkOrderAmount(e);
+    return amt < 0
+        ? '<span class="ml-1 text-xs text-rose-600">减悟空收入</span>'
+        : '<span class="ml-1 text-xs text-emerald-600">加悟空收入</span>';
+}
+
 function renderOther(container) {
     const md = getMonthData();
     container.innerHTML = `
@@ -3353,7 +3366,7 @@ function renderOther(container) {
                                 <td class="text-center"><input class="table-input w-full" value="${exp.amount}" onchange="updateOtherExpense(${i},'amount',this.value)" type="number" step="0.01"></td>
                                 <td class="text-center"><input class="table-input w-full" value="${exp.fee}" onchange="updateOtherExpense(${i},'fee',this.value)" type="number" step="0.01"></td>
                                 <td class="text-center"><input class="table-input w-full" value="${exp.actualIncome}" onchange="updateOtherExpense(${i},'actualIncome',this.value)" type="number" step="0.01"></td>
-                                <td class="text-center"><span class="inline-block px-1.5 py-0.5 rounded text-xs ${exp.feeType ? 'bg-rose-100 text-rose-700' : 'bg-gray-100 text-gray-500'}">${exp.feeType || '其他'}</span>${exp.feeSource === 'wukongWorkOrder' ? '<span class="ml-1 text-xs text-emerald-600">加悟空收入</span>' : (exp.feeSource === 'wukongDeduction' ? (exp.feeMonth && exp.feeMonth === getCurrentMonthKey() ? '<span class="ml-1 text-xs text-orange-600">↓减实收</span>' : '<span class="ml-1 text-xs text-gray-400">减平台收入</span>') : (exp.feeSource === 'flowRemark' ? (exp.feeMonth && exp.feeMonth === getCurrentMonthKey() ? '<span class="ml-1 text-xs text-orange-600">↓减实收</span>' : '<span class="ml-1 text-xs text-gray-400">仅记录</span>') : (isOrderDetailCostRow(exp) ? '<span class="ml-1 text-xs text-orange-600">±计入收入</span>' : (exp.feeSource === 'orderDetail' ? '<span class="ml-1 text-xs text-gray-400">含结算</span>' : (isManualCostRow(exp) ? '<span class="ml-1 text-xs text-orange-600">↓减实收</span>' : (exp.feeType === '无车牌订单' ? '<span class="ml-1 text-xs text-emerald-600">计入收入</span>' : ''))))))}</td>
+                                <td class="text-center"><span class="inline-block px-1.5 py-0.5 rounded text-xs ${exp.feeType ? 'bg-rose-100 text-rose-700' : 'bg-gray-100 text-gray-500'}">${exp.feeType || '其他'}</span>${wukongWorkOrderBadge(exp) || (exp.feeSource === 'wukongDeduction' ? (exp.feeMonth && exp.feeMonth === getCurrentMonthKey() ? '<span class="ml-1 text-xs text-orange-600">↓减实收</span>' : '<span class="ml-1 text-xs text-gray-400">减平台收入</span>') : (exp.feeSource === 'flowRemark' ? (exp.feeMonth && exp.feeMonth === getCurrentMonthKey() ? '<span class="ml-1 text-xs text-orange-600">↓减实收</span>' : '<span class="ml-1 text-xs text-gray-400">仅记录</span>') : (isOrderDetailCostRow(exp) ? '<span class="ml-1 text-xs text-orange-600">±计入收入</span>' : (exp.feeSource === 'orderDetail' ? '<span class="ml-1 text-xs text-gray-400">含结算</span>' : (isManualCostRow(exp) ? '<span class="ml-1 text-xs text-orange-600">↓减实收</span>' : (exp.feeType === '无车牌订单' ? '<span class="ml-1 text-xs text-emerald-600">计入收入</span>' : ''))))))}</td>
                                 <td class="text-center"><input class="table-input w-full" value="${exp.plate || ''}" onchange="updateOtherExpense(${i},'plate',this.value)" placeholder="车牌"></td>
                                 <td class="text-center"><input class="table-input w-full" value="${exp.remark}" onchange="updateOtherExpense(${i},'remark',this.value)"></td>
                                 <td class="text-center"><button onclick="deleteOtherExpense(${i})" class="text-red-500 hover:text-red-700 transition"><i class="fas fa-trash"></i></button></td>
@@ -4054,7 +4067,7 @@ function renderVehicleDetail(container, plate) {
                 </div>
                 <div class="text-xs text-gray-500 mt-2 px-1">
                 ${isWukong
-                    ? '悟空：订单金额 / 平台费 / 取送费 手动录入，实收按公式自动计算：实收 = 订单金额 − 平台费 − 取送费（无需手填，改前三项即自动联动）。导入「悟空对账单」的行：订单金额=结算金额A，平台费=佣金金额B+手续费C，实收 = 结算金额 − 平台费 − 取送费 − 油费 − 关联扣款；工单明细只计入悟空收入，不扣车辆实收。'
+                    ? '悟空：订单金额 / 平台费 / 取送费 手动录入，实收按公式自动计算：实收 = 订单金额 − 平台费 − 取送费（无需手填，改前三项即自动联动）。导入「悟空对账单」的行：订单金额=结算金额A，平台费=佣金金额B+手续费C，实收 = 结算金额 − 平台费 − 取送费 − 油费 − 关联扣款；工单明细正数加、负数减计入悟空收入，不扣车辆实收。'
                     : (pf.key === 'didi'
                         ? '滴滴：平台费 = 表格「平台应收/平台开票金额」实际值（0即为0），实收 = 订单金额 − 平台费；取送费作为单独收入加回；押金分账等其他费用统一进「其他费用」接口（按平台归集）。'
                         : (pf.key === 'hello'
@@ -4146,13 +4159,14 @@ function renderPlatformSync(container) {
                 '2. 进入「财务中心 → 结算管理」',
                 '3. 选择对应月份的账单',
                 '4. 点击「导出」下载结算明细（对账单）',
-                '5. 导入时只读取「订单明细」：订单金额=结算金额A，平台费=佣金金额B+手续费C，取送费=取送费，实收=结算金额−平台费−取送费−油费−关联扣款；工单明细只计入悟空收入'
+                '5. 导入时只读取「订单明细」：订单金额=结算金额A，平台费=佣金金额B+手续费C，取送费=取送费，实收=结算金额−平台费−取送费−油费−关联扣款；工单明细正数加、负数减计入悟空收入'
             ]
         }
     ];
 
-    // Count imported orders per platform from current month data（订单明细其他费用直接加在该平台收入上）
+    // Count imported orders per platform from current month data（订单明细其他费用与工单明细按正负直接加在该平台收入上）
     const orderCostByPf = calcOrderCostDeductByPlatform(md);
+    const extraOtherByPf = calcNonAddonOtherByPlatform(md);
     const platformStats = {};
     platforms.forEach(pf => {
         let count = 0, total = 0;
@@ -4167,7 +4181,7 @@ function renderPlatformSync(container) {
                 });
             }
         });
-        platformStats[pf.key] = { count, total: Math.round((total + (orderCostByPf[pf.key] || 0)) * 100) / 100 };
+        platformStats[pf.key] = { count, total: Math.round((total + (orderCostByPf[pf.key] || 0) + (extraOtherByPf[pf.key] || 0)) * 100) / 100 };
     });
 
     let html = `
@@ -4211,6 +4225,7 @@ function renderPlatformSync(container) {
                     </div>
                 </div>
                 ${(orderCostByPf[pf.key] || 0) !== 0 ? `<div class="px-5 py-1.5 text-[11px] text-amber-700 bg-amber-50 border-b border-amber-100">含订单明细其他费用 ${orderCostByPf[pf.key] > 0 ? '+' : '-'}¥${fmt(Math.abs(orderCostByPf[pf.key]))}</div>` : ''}
+                ${(extraOtherByPf[pf.key] || 0) !== 0 ? `<div class="px-5 py-1.5 text-[11px] text-amber-700 bg-amber-50 border-b border-amber-100">含工单明细等其他费用 ${extraOtherByPf[pf.key] > 0 ? '+' : '-'}¥${fmt(Math.abs(extraOtherByPf[pf.key]))}</div>` : ''}
                 <div class="p-5 space-y-4">
                     <!-- Quick Links -->
                     <div class="${pf.lightColor} rounded-lg p-3 space-y-2">
@@ -8313,10 +8328,10 @@ function calcOtherExpensesByPlatform(monthData) {
             if(pk) map[pk] += parseFloat(e.actualIncome) || 0;
             return;
         }
-        // 悟空工单明细（feeSource='wukongWorkOrder'）：按原值计入悟空平台收入，不扣车辆实收
+        // 悟空工单明细（feeSource='wukongWorkOrder'）：正数加、负数减，计入悟空平台收入，不扣车辆实收
         if(e.feeSource === 'wukongWorkOrder') {
             const pk = Object.keys(aliases).find(k => aliases[k].includes(String(e.platform || '').trim().toLowerCase()));
-            if(pk) map[pk] += parseFloat(e.actualIncome) || 0;
+            if(pk) map[pk] += wukongWorkOrderAmount(e);
             return;
         }
         if(e.feeSource) {
@@ -8334,6 +8349,20 @@ function calcOtherExpensesByPlatform(monthData) {
     });
     Object.keys(map).forEach(k => map[k] = Math.round(map[k] * 100) / 100);
     return map;
+}
+
+// 平台对账卡片补充口径：除「附加商品」(已从车辆实收扣减)外的其他费用净额（如悟空工单明细，正数加负数减）
+function calcNonAddonOtherByPlatform(monthData) {
+    const raw = calcOtherExpensesByPlatform(monthData);
+    const addon = { didi: 0, hello: 0, ctrip: 0, wukong: 0 };
+    (monthData && monthData.otherExpenses || []).forEach(e => {
+        if(!e || e.feeType !== '附加商品') return;
+        const p = String(e.platform || '').trim().toLowerCase();
+        const key = ['didi','hello','ctrip','wukong'].find(k => [k, {didi:'滴滴',hello:'哈啰',ctrip:'携程',wukong:'悟空'}[k], '哈喽','哈罗','嘀嘀'].includes(p));
+        if(key) addon[key] += parseFloat(e.actualIncome) || 0;
+    });
+    Object.keys(raw).forEach(k => raw[k] = Math.round((raw[k] - addon[k]) * 100) / 100);
+    return raw;
 }
 
 // 订单明细里抓到的罚金/违约金/线下平台服务费等其他费用行（如滴滴「违约金扣款(元)」54、携程「罚款 无开票」-97.92、哈啰「续订平台费」）：
