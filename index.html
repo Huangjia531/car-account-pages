@@ -1729,6 +1729,52 @@ function applyOneTimeDataPatches() {
         }
         appData.appliedPatches[helloTotalFlag] = true;
     }
+    // 2026-12-26 悟空11月账单对账修正：取消单 2993845123292（订单类型=取消单、返款金额=0）不计入；
+    // 工单 1152372 的 -101 已在工单明细进其他费用，不再从订单 2992968926474 重复扣关联扣款 101。
+    // 仅修正 2026-11 悟空订单与月度汇总，不动 partnerShare/partnerTotal 及其他月份。
+    const wukongNovFlag = 'patch_20261226_wukong_nov_cancel_dedup';
+    if(!appData.appliedPatches[wukongNovFlag]) {
+        const md = appData.months['2026-11'];
+        if(md && md.vehicles) {
+            const cancelNo = '2993845123292';
+            const dedupNo = '2992968926474';
+            Object.keys(md.vehicles).forEach(plate => {
+                const vd = md.vehicles[plate];
+                if(!vd || !vd.orders || !vd.orders.wukong) return;
+                const arr = vd.orders.wukong;
+                for(let i = arr.length - 1; i >= 0; i--) {
+                    const o = arr[i];
+                    if(!o) continue;
+                    if(String(o.no) === cancelNo) { arr.splice(i, 1); continue; }
+                    if(String(o.no) === dedupNo && (parseFloat(o.deductionFee) || 0) > 0) {
+                        const d = parseFloat(o.deductionFee) || 0;
+                        o.deductionFee = 0;
+                        o.actualIncome = Math.round(((parseFloat(o.actualIncome) || 0) + d) * 100) / 100;
+                        o.refundFee = o.actualIncome;
+                    }
+                }
+                const vs = vd.summary || (vd.summary = {});
+                const os = sumOrders(arr);
+                vs.wukong = Math.round((os.actualIncome - vehicleFeeDeduction(plate, 'wukong')) * 100) / 100;
+                vs.wukongPf = os.pickupFee;
+                vs.wukongOther = os.otherFee;
+                vs.rentalIncome = Math.round(((vs.didi || 0) + (vs.hello || 0) + (vs.ctrip || 0) + vs.wukong) * 100) / 100;
+                vs.totalIncome = Math.round((vs.rentalIncome + (vs.pickupFee || 0)) * 100) / 100;
+            });
+            const sm = md.summary || (md.summary = {});
+            let tWukong = 0;
+            Object.keys(md.vehicles).forEach(plate => {
+                const vs = md.vehicles[plate].summary || {};
+                tWukong += (vs.wukong || 0) + (vs.wukongPf || 0);
+            });
+            sm.wukongIncome = Math.round(tWukong * 100) / 100;
+            sm.totalIncome = Math.round(((sm.ctripIncome || 0) + (sm.didiIncome || 0) + (sm.helloIncome || 0) + sm.wukongIncome) * 100) / 100;
+            sm.damageDeduction = calcOrderCostOtherExpenses(md);
+            const grandTotal = Math.round(((sm.totalIncome || 0) + (sm.ctripOther || 0) + (sm.didiOther || 0) + (sm.helloOther || 0) + (sm.wukongOther || 0) + sm.damageDeduction) * 100) / 100;
+            sm.profit = Math.round((grandTotal - (sm.partnerTotal || 0) - vehicleLoanTotal() - (sm.manualExpense || 0)) * 100) / 100;
+        }
+        appData.appliedPatches[wukongNovFlag] = true;
+    }
     migrateLegacyHelloTotalMode();
 }
 
@@ -4680,8 +4726,8 @@ function buildWukongOrderDeductions(workbook) {
     const dId = DH.findIndex(h => h.includes('关联扣款ID'));
     const dAmt = DH.findIndex(h => h.includes('关联扣款金额') || h.includes('扣款金额'));
     if(dId < 0 || dAmt < 0) return map;
-    // 工单号 → 关联订单号
-    const woToOrder = {};
+    // 工单号 → 关联订单号；同时记录工单金额，避免同一工单在「关联扣款明细」与「工单明细」重复扣减
+    const woToOrder = {}, woAmount = {};
     const woName = workbook.SheetNames.find(n => /工单/.test(String(n)) && !/关联扣款/.test(String(n)));
     if(woName) {
         const woRows = XLSX.utils.sheet_to_json(workbook.Sheets[woName], {header: 1, defval: ''});
@@ -4690,12 +4736,14 @@ function buildWukongOrderDeductions(workbook) {
             const H = woRows[hi].map(c => String(c == null ? '' : c).trim());
             const cWo = H.findIndex(h => h.includes('工单号'));
             const cNo = H.findIndex(h => h.includes('关联订单号') || h.includes('订单号'));
+            const cAmt = H.findIndex(h => h.includes('工单金额') || h.includes('工单申请金额'));
             for(let i = hi + 1; i < woRows.length; i++) {
                 const r = woRows[i];
                 if(!r) continue;
                 const wo = String(r[cWo] == null ? '' : r[cWo]).trim();
                 const no = cNo >= 0 ? String(r[cNo] == null ? '' : r[cNo]).trim() : '';
                 if(wo && no) woToOrder[wo] = no;
+                if(wo && cAmt >= 0) woAmount[wo] = num(r[cAmt]);
             }
         }
     }
@@ -4707,6 +4755,8 @@ function buildWukongOrderDeductions(workbook) {
         if(!orderNo) continue;
         const amt = Math.abs(num(r[dAmt]));
         if(!amt) continue;
+        // 同一工单在工单明细中以负数记入其他费用(=悟空收入)时，关联扣款明细的镜像金额不再重复从订单实收扣
+        if(woAmount[id] < 0 && Math.abs(Math.abs(woAmount[id]) - amt) < 0.005) continue;
         map[orderNo] = Math.round(((map[orderNo] || 0) + amt) * 100) / 100;
     }
     return map;
@@ -4747,7 +4797,8 @@ function parseWukongStatement(workbook) {
         pickupTime: ['取车时间', '取车日期', '开始时间', '用车时间'],
         returnTime: ['还车时间', '还车日期', '结束时间'],
         period: ['租期', '天数', '时长'],
-        status: ['订单状态', '状态']
+        status: ['订单状态', '状态'],
+        orderType: ['订单类型']
     };
     const norm = s => String(s == null ? '' : s)
         .replace(/[（(].*?[）)]/g, '')
@@ -4832,8 +4883,9 @@ function parseWukongStatement(workbook) {
         const row = (wRows && wRows[i]) ? wRows[i] : rows[i];
         if(!row || row.length === 0) continue;
         diagnostics.counts.rows++;
-        // 已取消订单不计入
-        if(isCancelledOrderStatus(colMap.status !== undefined ? row[colMap.status] : '')) {
+        // 已取消订单不计入（「订单类型=取消单」或「订单状态」任一命中）
+        const cancelText = [colMap.orderType !== undefined ? row[colMap.orderType] : '', colMap.status !== undefined ? row[colMap.status] : ''].join(' ');
+        if(isCancelledOrderStatus(cancelText)) {
             diagnostics.counts.cancelled = (diagnostics.counts.cancelled || 0) + 1;
             diagnostics.counts.skipped++;
             if(diagnostics.skippedRows.length < 20) diagnostics.skippedRows.push({idx:i, reason:'已取消订单', preview:row.slice(0,8).map(c=>String(c||'')).join(' | ')});
@@ -5315,7 +5367,8 @@ function parsePlatformOrders(rows, platform, type, wRows) {
         returnTime: ['预订还车时间', '还车时间', '还车日期时间', '真实还车时间', '真实还车日期', '实际还车时间', '实际还车日期', '结束时间', '结束用车时间', '到期时间', '还车日期', '结束日期', '还车', '返程日期', '返程时间'],
         period: ['租期', '天数', '时长', '租赁天数'],
         otherFee: ['供应商执行分账金额', '押金分账数据', '押金分账', '分账数据', '其他费用', '其他收入', '能源费用', '能源费', '违约金', '赔付', '车损', '调账', '扣款'],
-        status: ['状态', '订单状态']
+        status: ['状态', '订单状态'],
+        orderType: ['订单类型']
     };
 
     // 表头归一化：去空格、去括号及括号内内容、去单位，便于精确匹配（应对「订单金额（元）」「平台应收（平台开票金额)（元）」等）
@@ -5511,8 +5564,9 @@ function parsePlatformOrders(rows, platform, type, wRows) {
         diagnostics.counts.rows++;
         if(!row || row.length === 0) continue;
 
-        // 已取消订单不计入（无车牌转入也不做）
-        if(isCancelledOrderStatus(colMap.status !== undefined ? row[colMap.status] : '')) {
+        // 已取消订单不计入（「订单类型=取消单」或状态列任一命中；无车牌转入也不做）
+        const cancelText = [colMap.orderType !== undefined ? row[colMap.orderType] : '', colMap.status !== undefined ? row[colMap.status] : ''].join(' ');
+        if(isCancelledOrderStatus(cancelText)) {
             diagnostics.counts.cancelled = (diagnostics.counts.cancelled || 0) + 1;
             if(diagnostics.skippedRows.length < 20) diagnostics.skippedRows.push({idx:i, reason:'已取消订单', preview:row.slice(0,8).map(c=>String(c||'')).join(' | ')});
             continue;
@@ -6040,7 +6094,8 @@ function parseCtripOrders(orderRows, flowRows) {
         pickupFee: ['取送费', '送车费', '取车费', '还车费', '配送费', '取车服务费', '还车服务费'],
         actualIncome: ['结算金额', '结算价金额', '商家结算金额', '结算总额', '实收金额', '实收', '到账', '结算收入', '商家收入', '实际收入'],
         period: ['租期', '天数', '时长', '租赁天数'],
-        status: ['订单状态', '状态']
+        status: ['订单状态', '状态'],
+        orderType: ['订单类型']
     };
     const orderHeaderRowIdx = findHeaderRow(orderRows, orderHeaders);
     if(orderHeaderRowIdx < 0) return {orders, otherExpenses: [], plateMapSize: plateByOrderNo.size, ambiguousDates: ambiguousDates.size, unmatchedKeys: 0};
@@ -6055,8 +6110,9 @@ function parseCtripOrders(orderRows, flowRows) {
     for(let i = orderHeaderRowIdx + 1; i < orderRows.length; i++) {
         const row = orderRows[i];
         if(!row || row.length === 0) continue;
-        // 已取消订单不计入
-        if(isCancelledOrderStatus(oColMap.status !== undefined ? row[oColMap.status] : '')) continue;
+        // 已取消订单不计入（「订单类型=取消单」或状态列任一命中）
+        const cancelText = [oColMap.orderType !== undefined ? row[oColMap.orderType] : '', oColMap.status !== undefined ? row[oColMap.status] : ''].join(' ');
+        if(isCancelledOrderStatus(cancelText)) continue;
         const allText = row.map(c => String(c || '')).join('');
         if(allText.includes('合计') || allText.includes('总计') || allText.includes('小计')) continue;
 
